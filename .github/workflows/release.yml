@@ -12,7 +12,9 @@ permissions:
 jobs:
   macos:
     name: scl-macos-universal
-    runs-on: macos-latest
+    # An Intel Mac builds both architectures too, and its runners are a
+    # separate pool from the often-busy Apple silicon ones.
+    runs-on: macos-15-intel
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
