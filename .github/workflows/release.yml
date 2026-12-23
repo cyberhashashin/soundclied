@@ -3,40 +3,25 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # A manual run builds and checks every download without publishing.
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: ${{ matrix.artifact }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            artifact: scl-linux-amd64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            artifact: scl-macos-arm64
-          # macos-13 was retired Dec 2025; macos-15-intel is the last
-          # x86_64 macOS image (available until August 2027).
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            artifact: scl-macos-amd64
-          # PlayReady (DRM) playback is built in; no helper binary.
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            artifact: scl-windows-amd64
-    runs-on: ${{ matrix.os }}
+  macos:
+    name: scl-macos-universal
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
 
       - name: Cache cargo registry and build
         uses: actions/cache@v4
@@ -45,43 +30,124 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-${{ matrix.target }}-cargo-
+          key: release-macos-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-macos-
 
-      - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+      - name: Build for Apple silicon and Intel
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
 
+      # One download for every Mac: `scl` and the FairPlay helper, each with
+      # both architectures in one file.
       - name: Package
-        if: runner.os != 'Windows'
-        shell: bash
         run: |
           set -euo pipefail
           mkdir dist
-          # `scl` plus the FairPlay helper (macOS builds only — the glob
-          # simply matches nothing on Linux).
-          cp target/${{ matrix.target }}/release/scl dist/
-          cp target/${{ matrix.target }}/release/scl-fairplay dist/ 2>/dev/null || true
-          cp README.md LICENSE dist/ 2>/dev/null || true
+          for bin in scl scl-fairplay; do
+            lipo -create -output "dist/$bin" \
+              "target/aarch64-apple-darwin/release/$bin" \
+              "target/x86_64-apple-darwin/release/$bin"
+            codesign --force --sign - "dist/$bin"
+            lipo -info "dist/$bin"
+          done
+          ./dist/scl --version
+          cp README.md LICENSE dist/
+          tar -czf scl-macos-universal.tar.gz -C dist .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scl-macos-universal
+          path: scl-macos-universal.tar.gz
+
+  linux:
+    name: ${{ matrix.artifact }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built on the oldest supported Ubuntu, so the binaries also run on
+          # older systems (glibc 2.35 and newer).
+          - os: ubuntu-22.04
+            artifact: scl-linux-amd64
+          - os: ubuntu-22.04-arm
+            artifact: scl-linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-${{ matrix.artifact }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-${{ matrix.artifact }}-
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir dist
+          cp target/release/scl dist/
+          ./dist/scl --version
+          cp README.md LICENSE dist/
           tar -czf ${{ matrix.artifact }}.tar.gz -C dist .
 
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory dist | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/scl.exe dist/
-          foreach ($doc in 'README.md', 'LICENSE') {
-            if (Test-Path $doc) { Copy-Item $doc dist/ }
-          }
-          Compress-Archive -Path dist/* -DestinationPath ${{ matrix.artifact }}.zip
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.artifact }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
+          path: ${{ matrix.artifact }}.tar.gz
 
-      - name: Attach to release
-        uses: softprops/action-gh-release@v2
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
         with:
-          files: ${{ matrix.artifact }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
+          path: dist
+          merge-multiple: true
+
+      # The notes are the install line plus this version's CHANGELOG section.
+      - name: Checksums and release notes
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          version="${GITHUB_REF_NAME#v}"
+          awk -v heading="## $version" '
+            $0 == heading { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > changes.md
+          test -s changes.md || { echo "CHANGELOG.md has no '## $version' section"; exit 1; }
+          {
+            echo '## Install'
+            echo
+            echo '**macOS and Linux:** open a terminal and paste'
+            echo
+            echo '```sh'
+            echo "curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sh"
+            echo '```'
+            echo
+            echo 'It picks the right download, installs mpv if you need it, and you then type `scl`.'
+            echo 'Other ways to install are in the [README](https://github.com/'"${GITHUB_REPOSITORY}"'#install).'
+            echo
+            echo '## What'"'"'s in it'
+            cat changes.md
+          } > notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: soundclied ${{ github.ref_name }}
+          body_path: notes.md
+          files: dist/*

@@ -111,9 +111,38 @@ pub struct MpvPlayer {
     socket: PathBuf,
 }
 
-/// Binary to launch; `SOUNDCLIED_MPV` overrides.
+/// Where mpv usually lives when it isn't on `PATH`: a fresh Homebrew is not
+/// on the `PATH` until the shell is set up for it, and the macOS app bundle
+/// never is.
+#[cfg(target_os = "macos")]
+const MPV_LOCATIONS: &[&str] = &[
+    "/opt/homebrew/bin/mpv",
+    "/usr/local/bin/mpv",
+    "/Applications/mpv.app/Contents/MacOS/mpv",
+];
+#[cfg(not(target_os = "macos"))]
+const MPV_LOCATIONS: &[&str] = &[];
+
+/// Binary to launch: `SOUNDCLIED_MPV`, else `mpv` from `PATH`, else the
+/// first of the usual install locations that exists.
 pub fn mpv_binary() -> String {
-    std::env::var("SOUNDCLIED_MPV").unwrap_or_else(|_| "mpv".to_string())
+    if let Ok(path) = std::env::var("SOUNDCLIED_MPV") {
+        return path;
+    }
+    find_mpv(std::env::var_os("PATH"), MPV_LOCATIONS)
+}
+
+fn find_mpv(path: Option<std::ffi::OsString>, locations: &[&str]) -> String {
+    let name = if cfg!(windows) { "mpv.exe" } else { "mpv" };
+    let on_path =
+        path.is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()));
+    if on_path {
+        return "mpv".to_string();
+    }
+    locations
+        .iter()
+        .find(|location| Path::new(location).is_file())
+        .map_or_else(|| "mpv".to_string(), |location| (*location).to_string())
 }
 
 #[cfg(unix)]
@@ -432,6 +461,32 @@ mod tests {
         // Cannot set env safely in parallel tests; just ensure the helper works.
         let bin = mpv_binary();
         assert!(!bin.is_empty());
+    }
+
+    #[test]
+    fn mpv_on_the_path_wins_then_the_usual_locations() {
+        let dir = std::env::temp_dir().join(format!("scl-find-mpv-{}", std::process::id()));
+        let bin_dir = dir.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let name = if cfg!(windows) { "mpv.exe" } else { "mpv" };
+        let app = dir.join("mpv.app-mpv");
+        std::fs::write(&app, "").unwrap();
+        let app = app.to_str().unwrap();
+        let empty = std::env::join_paths([dir.join("nothing-here")]).unwrap();
+        let with_mpv = std::env::join_paths([bin_dir.clone()]).unwrap();
+
+        // Not on PATH: the first location that exists.
+        let missing = dir.join("missing");
+        let missing = missing.to_str().unwrap();
+        assert_eq!(find_mpv(Some(empty.clone()), &[missing, app]), app);
+        // Nowhere at all: plain `mpv`, so the error names it.
+        assert_eq!(find_mpv(Some(empty), &[missing]), "mpv");
+        assert_eq!(find_mpv(None, &[]), "mpv");
+        // On PATH: `mpv`, whatever the locations say.
+        std::fs::write(bin_dir.join(name), "").unwrap();
+        assert_eq!(find_mpv(Some(with_mpv), &[app]), "mpv");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

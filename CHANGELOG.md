@@ -34,5 +34,8 @@ The first public release.
 
 ### Platforms
 - macOS (Apple silicon and Intel), Linux and Windows 10/11.
+- Ready-made downloads: one for every Mac, Linux on x86_64 and ARM64, and
+  Windows. A one-line installer for macOS and Linux sets everything up,
+  mpv included.
 - Login without a password: browser sign-in or a pasted token. The token
   stays on your machine and goes only to SoundCloud.

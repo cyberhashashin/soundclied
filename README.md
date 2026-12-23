@@ -63,7 +63,39 @@ PlayReady.
 
 ## Install
 
-`scl` plays audio through [mpv](https://mpv.io), so install that first:
+### macOS and Linux
+
+Open a terminal and paste:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cyberhashashin/soundclied/main/install.sh | sh
+```
+
+Then open a new terminal window and type `scl`.
+
+The [installer](install.sh) downloads the right build for your computer
+(any Mac, or Linux on x86_64 or ARM), checks it against the release's
+checksums and puts `scl` in `~/.local/bin`. `scl` plays audio through
+[mpv](https://mpv.io), and the installer offers to install that too. Run it
+again any time to update.
+
+### Windows
+
+1. Install mpv: `winget install shinchiro.mpv` (or `scoop install extras/mpv`).
+2. Download `scl-windows-amd64.zip` from the [latest release](../../releases/latest)
+   and unzip it.
+3. Run `scl.exe` from Windows Terminal or PowerShell.
+
+### Download it yourself
+
+Every [release](../../releases) has `scl-macos-universal.tar.gz` (any Mac),
+`scl-linux-amd64.tar.gz`, `scl-linux-arm64.tar.gz` and
+`scl-windows-amd64.zip`, plus their `SHA256SUMS`. Unpack one and put `scl`
+somewhere on your `PATH`. On macOS, keep `scl-fairplay` next to it, and since
+macOS blocks programs downloaded with a browser, clear that first:
+`xattr -d com.apple.quarantine scl scl-fairplay`.
+
+Install mpv yourself too:
 
 | OS | mpv |
 |---|---|
@@ -73,11 +105,9 @@ PlayReady.
 | Arch | `sudo pacman -S mpv` |
 | Windows | `winget install shinchiro.mpv` (or `scoop install extras/mpv`) |
 
-### Prebuilt binaries
-
-Each [release](../../releases) has archives for macOS (Apple silicon and
-Intel), Linux (x86_64) and Windows (x86_64). Unpack one and put `scl` (and
-on macOS `scl-fairplay`, kept next to it) somewhere on your `PATH`.
+To uninstall, delete `scl` (and `scl-fairplay`) from where you put them,
+`~/.local/bin` for the installer. Your settings and login live in
+`~/.config/soundclied` (`%APPDATA%\soundclied` on Windows).
 
 ### From source
 
