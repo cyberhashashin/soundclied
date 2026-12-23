@@ -10,7 +10,15 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/home.png" alt="The home screen: recently played, trending now, fresh finds, and the player line" width="900">
+  <img src="docs/images/demo.gif" alt="A short demo: the home screen, searching for a song and playing it, hovering and clicking the seek bar, an artist's profile, and the now-playing view with cover art" width="900">
+</p>
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cyberhashashin/soundclied/main/install.sh | sh
+```
+
+<p align="center">
+  Installs on macOS and Linux, mpv included. Windows and other ways are under <a href="#install">Install</a>.
 </p>
 
 The project is called soundclied, and the binary is `scl`. On macOS and

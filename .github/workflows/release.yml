@@ -142,6 +142,8 @@ jobs:
             echo '```'
             echo
             echo 'It picks the right download, installs mpv if you need it, and you then type `scl`.'
+            echo
+            echo '**Windows:** install mpv with `winget install shinchiro.mpv`, download `scl-windows-amd64.zip` below, unzip it and run `scl.exe` from Windows Terminal.'
             echo 'Other ways to install are in the [README](https://github.com/'"${GITHUB_REPOSITORY}"'#install).'
             echo
             echo '## What'"'"'s in it'
