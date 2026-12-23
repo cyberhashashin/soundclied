@@ -40,16 +40,32 @@ jobs:
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
 
+      # build.rs builds the FairPlay helper for local builds. Here it is
+      # built explicitly (same flags as build.rs), so a Swift error fails
+      # the release with its message instead of leaving the helper out.
+      - name: Build the FairPlay helper
+        run: |
+          set -euo pipefail
+          ls -la target/*/release/scl-fairplay || echo "(build.rs left no helper in target/)"
+          mkdir fairplay
+          for arch in arm64 x86_64; do
+            swiftc -O -swift-version 5 -target "$arch-apple-macosx14.0" \
+              -framework AVFoundation -framework Foundation \
+              native/fairplay/main.swift -o "fairplay/scl-fairplay-$arch"
+          done
+
       # One download for every Mac: `scl` and the FairPlay helper, each with
       # both architectures in one file.
       - name: Package
         run: |
           set -euo pipefail
           mkdir dist
+          lipo -create -output dist/scl \
+            target/aarch64-apple-darwin/release/scl \
+            target/x86_64-apple-darwin/release/scl
+          lipo -create -output dist/scl-fairplay \
+            fairplay/scl-fairplay-arm64 fairplay/scl-fairplay-x86_64
           for bin in scl scl-fairplay; do
-            lipo -create -output "dist/$bin" \
-              "target/aarch64-apple-darwin/release/$bin" \
-              "target/x86_64-apple-darwin/release/$bin"
             codesign --force --sign - "dist/$bin"
             lipo -info "dist/$bin"
           done
