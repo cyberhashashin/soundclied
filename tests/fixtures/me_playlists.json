@@ -1,0 +1,9 @@
+{
+  "collection": [
+    { "id": 7001, "kind": "playlist", "title": "My Mix", "track_count": 12,
+      "user": { "id": 1, "username": "me" }, "permalink_url": "https://soundcloud.com/me/sets/my-mix" },
+    { "id": 7002, "kind": "playlist", "title": "Late Night", "track_count": 5,
+      "user": { "id": 1, "username": "me" } }
+  ],
+  "total_results": 2
+}

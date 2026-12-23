@@ -1,0 +1,35 @@
+[package]
+name = "soundclied"
+version = "0.1.0"
+edition = "2024"
+description = "The SoundCloud CLI: stream, search and browse SoundCloud from your terminal."
+license = "MIT"
+repository = "https://github.com/cyberhashashin/soundclied"
+keywords = ["soundcloud", "music", "audio", "tui", "terminal"]
+categories = ["command-line-utilities", "multimedia::audio"]
+
+[[bin]]
+name = "scl"
+path = "src/main.rs"
+
+[dependencies]
+aes = "0.9.3"
+cbc = "0.2.1"
+color-eyre = "0.6.5"
+crossterm = "0.29.0"
+hmac = "0.13.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+pbkdf2 = "0.13.0"
+regex = "1.13.1"
+reqwest = { version = "0.13.5", features = ["json", "gzip", "query"] }
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha1 = "0.11.0"
+thiserror = "2.0.20"
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "io-std", "signal"] }
+toml = "1.1.6"
+unicode-width = "0.2"
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.101.0", features = ["Foundation", "Foundation_Collections", "Media_Core", "Media_Playback", "Media_Protection", "Media_Protection_PlayReady", "Media_Streaming_Adaptive", "Storage_Streams", "Win32_System_WinRT"] }

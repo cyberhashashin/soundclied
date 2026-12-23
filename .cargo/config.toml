@@ -1,0 +1,5 @@
+[env]
+# Windows: aws-lc (TLS) needs the NASM assembler unless it may use its
+# prebuilt objects. Only read for x86_64 Windows targets, and only when NASM
+# is not installed.
+AWS_LC_SYS_PREBUILT_NASM = "1"

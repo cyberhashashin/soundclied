@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.artifact }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: scl-linux-amd64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact: scl-macos-arm64
+          # macos-13 was retired Dec 2025; macos-15-intel is the last
+          # x86_64 macOS image (available until August 2027).
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            artifact: scl-macos-amd64
+          # PlayReady (DRM) playback is built in; no helper binary.
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: scl-windows-amd64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ matrix.target }}-cargo-
+
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dist
+          # `scl` plus the FairPlay helper (macOS builds only — the glob
+          # simply matches nothing on Linux).
+          cp target/${{ matrix.target }}/release/scl dist/
+          cp target/${{ matrix.target }}/release/scl-fairplay dist/ 2>/dev/null || true
+          cp README.md LICENSE dist/ 2>/dev/null || true
+          tar -czf ${{ matrix.artifact }}.tar.gz -C dist .
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/scl.exe dist/
+          foreach ($doc in 'README.md', 'LICENSE') {
+            if (Test-Path $doc) { Copy-Item $doc dist/ }
+          }
+          Compress-Archive -Path dist/* -DestinationPath ${{ matrix.artifact }}.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
+
+      - name: Attach to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.artifact }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}

@@ -1,0 +1,140 @@
+{
+ "collection": [
+  {
+   "artwork_url": "https://i1.sndcdn.com/artworks-ElqqQTybEj73WFQm-cfTQTQ-large.jpg",
+   "created_at": "2021-10-15T12:38:33Z",
+   "id": 1331665717,
+   "kind": "playlist",
+   "permalink": "nujabes",
+   "permalink_url": "https://soundcloud.com/user-999009347/sets/nujabes",
+   "title": "Nujabes",
+   "user_id": 452400717,
+   "set_type": "",
+   "is_album": false,
+   "published_at": "2023-01-26T03:13:13Z",
+   "user": {
+    "followers_count": 205,
+    "followings_count": 302,
+    "id": 452400717,
+    "kind": "user",
+    "last_modified": "2024-03-11T05:39:56Z",
+    "likes_count": 3802,
+    "playlist_likes_count": 117,
+    "playlist_count": 4,
+    "reposts_count": null,
+    "track_count": 0,
+    "uri": "https://api.soundcloud.com/users/soundcloud%3Ausers%3A452400717",
+    "urn": "soundcloud:users:452400717",
+    "username": "tosh",
+    "date_of_birth": null
+   }
+  },
+  {
+   "followers_count": 6371,
+   "followings_count": 0,
+   "id": 262560459,
+   "kind": "user",
+   "last_modified": "2016-10-23T02:06:58Z",
+   "likes_count": 1,
+   "playlist_likes_count": 0,
+   "playlist_count": 2,
+   "reposts_count": null,
+   "track_count": 27,
+   "uri": "https://api.soundcloud.com/users/soundcloud%3Ausers%3A262560459",
+   "urn": "soundcloud:users:262560459",
+   "username": "NujabesMusic",
+   "date_of_birth": null
+  },
+  {
+   "followers_count": 5085,
+   "followings_count": 0,
+   "id": 1028297572,
+   "kind": "user",
+   "last_modified": "2021-09-09T10:48:28Z",
+   "likes_count": 0,
+   "playlist_likes_count": 0,
+   "playlist_count": 0,
+   "reposts_count": null,
+   "track_count": 17,
+   "uri": "https://api.soundcloud.com/users/soundcloud%3Ausers%3A1028297572",
+   "urn": "soundcloud:users:1028297572",
+   "username": "Nujabes",
+   "date_of_birth": null
+  },
+  {
+   "artwork_url": "https://i1.sndcdn.com/artworks-000010633044-0pecn0-large.jpg",
+   "commentable": true,
+   "duration": 250473,
+   "id": 21559550,
+   "kind": "track",
+   "last_modified": "2022-05-21T07:14:49Z",
+   "permalink": "nujabes-aruarian-dance",
+   "permalink_url": "https://soundcloud.com/tetsujin/nujabes-aruarian-dance",
+   "public": true,
+   "publisher_metadata": null,
+   "secret_token": null,
+   "sharing": "public",
+   "state": "finished",
+   "title": "Nujabes - Aruarian Dance",
+   "uri": "https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A21559550",
+   "urn": "soundcloud:tracks:21559550",
+   "user_id": 6762420,
+   "station_urn": "soundcloud:system-playlists:track-stations:21559550",
+   "station_permalink": "track-stations:21559550",
+   "monetization_model": "BLACKBOX",
+   "policy": "MONETIZE",
+   "user": {
+    "avatar_url": "https://a1.sndcdn.com/images/default_avatar_large.png",
+    "city": "",
+    "comments_count": 0,
+    "country_code": null,
+    "created_at": null,
+    "creator_subscriptions": [
+     {
+      "product": {
+       "id": "free"
+      }
+     }
+    ],
+    "creator_subscription": {
+     "product": {
+      "id": "free"
+     }
+    },
+    "description": null,
+    "followers_count": 3765,
+    "followings_count": 0,
+    "first_name": "",
+    "full_name": "",
+    "groups_count": 0,
+    "id": 6762420,
+    "kind": "user",
+    "last_modified": "2016-11-13T11:57:40Z",
+    "last_name": "",
+    "likes_count": 0,
+    "playlist_likes_count": 0,
+    "permalink": "tetsujin",
+    "permalink_url": "https://soundcloud.com/tetsujin",
+    "playlist_count": 0,
+    "reposts_count": null,
+    "track_count": 12,
+    "uri": "https://api.soundcloud.com/users/soundcloud%3Ausers%3A6762420",
+    "urn": "soundcloud:users:6762420",
+    "username": "tetsujin",
+    "verified": false,
+    "visuals": null,
+    "badges": {
+     "pro": false,
+     "creator_mid_tier": false,
+     "pro_unlimited": false,
+     "verified": false
+    },
+    "station_urn": "soundcloud:system-playlists:artist-stations:6762420",
+    "station_permalink": "artist-stations:6762420",
+    "date_of_birth": null
+   }
+  }
+ ],
+ "total_results": 37957,
+ "next_href": null
+}

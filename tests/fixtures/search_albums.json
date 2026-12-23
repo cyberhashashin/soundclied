@@ -1,0 +1,65 @@
+{
+ "collection": [
+  {
+   "artwork_url": "https://i1.sndcdn.com/artworks-6285fef7-e423-42c1-abc5-fc8c224b6b9f-0-large.jpg",
+   "created_at": "2017-09-15T01:18:07Z",
+   "id": 352764838,
+   "kind": "playlist",
+   "permalink": "blonde-159",
+   "permalink_url": "https://soundcloud.com/blonded/sets/blonde-159",
+   "title": "Blonde",
+   "user_id": 307855885,
+   "set_type": "album",
+   "is_album": true,
+   "published_at": "2016-08-20T00:00:00Z",
+   "user": {
+    "followers_count": 189492,
+    "followings_count": 0,
+    "id": 307855885,
+    "kind": "user",
+    "last_modified": "2020-11-18T17:55:12Z",
+    "likes_count": 0,
+    "playlist_likes_count": 0,
+    "playlist_count": 0,
+    "reposts_count": null,
+    "track_count": 22,
+    "uri": "https://api.soundcloud.com/users/soundcloud%3Ausers%3A307855885",
+    "urn": "soundcloud:users:307855885",
+    "username": "blonded",
+    "date_of_birth": null
+   },
+   "track_count": 17
+  },
+  {
+   "artwork_url": "https://i1.sndcdn.com/artworks-4GheHU5vbcT89lUR-UN0G0Q-large.jpg",
+   "created_at": "2026-09-11T04:41:57Z",
+   "id": 2297334258,
+   "kind": "playlist",
+   "permalink": "blonde",
+   "permalink_url": "https://soundcloud.com/user-268022095/sets/blonde",
+   "title": "blonde",
+   "user_id": 616947093,
+   "set_type": "ep",
+   "is_album": true,
+   "published_at": "2026-09-11T04:41:57Z",
+   "user": {
+    "followers_count": 814,
+    "followings_count": 10,
+    "id": 616947093,
+    "kind": "user",
+    "last_modified": "2026-11-12T23:45:20Z",
+    "likes_count": 3253,
+    "playlist_likes_count": 10,
+    "playlist_count": 7,
+    "reposts_count": null,
+    "track_count": 52,
+    "uri": "https://api.soundcloud.com/users/soundcloud%3Ausers%3A616947093",
+    "urn": "soundcloud:users:616947093",
+    "username": "kifoh",
+    "date_of_birth": null
+   },
+   "track_count": 9
+  }
+ ],
+ "total_results": 1720
+}

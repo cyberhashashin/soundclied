@@ -1,0 +1,46 @@
+{
+ "kind": "system-playlist",
+ "urn": "soundcloud:system-playlists:trending-by-genre:trap",
+ "title": "Trap",
+ "permalink": "trending-by-genre:trap",
+ "permalink_url": "https://soundcloud.com/discover/sets/trending-by-genre:trap",
+ "description": "Trending tracks in Trap",
+ "short_title": "Trap",
+ "short_description": "Trending",
+ "tracking_feature_name": "trending-by-genre",
+ "playlist_type": "PLAYLIST",
+ "likes_count": 2376,
+ "calculated_artwork_url": "https://i1.sndcdn.com/artworks-iPbJ8yPJYJLr-0-large.jpg",
+ "tracks": [
+  {
+   "id": 2437199922,
+   "kind": "track",
+   "monetization_model": "AD_SUPPORTED",
+   "policy": "MONETIZE"
+  },
+  {
+   "id": 2440210833,
+   "kind": "track",
+   "monetization_model": "BLACKBOX",
+   "policy": "MONETIZE"
+  },
+  {
+   "id": 2424242760,
+   "kind": "track",
+   "monetization_model": "BLACKBOX",
+   "policy": "MONETIZE"
+  },
+  {
+   "id": 2435501277,
+   "kind": "track",
+   "monetization_model": "AD_SUPPORTED",
+   "policy": "MONETIZE"
+  },
+  {
+   "id": 2441496816,
+   "kind": "track",
+   "monetization_model": "NOT_APPLICABLE",
+   "policy": "ALLOW"
+  }
+ ]
+}
