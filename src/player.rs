@@ -157,6 +157,62 @@ fn socket_path() -> PathBuf {
     PathBuf::from(format!(r"\\.\pipe\soundclied-mpv-{}", std::process::id()))
 }
 
+/// Windows: end mpv when `scl` ends, however it ends. mpv.exe is not tied to
+/// the terminal, so closing the window (or a crash, or Task Manager) would
+/// leave it playing, and `Drop` never runs then. A job object that kills its
+/// processes when its last handle closes does it instead: Windows closes
+/// `scl`'s handle when `scl` exits.
+#[cfg(windows)]
+mod job {
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+    use std::sync::OnceLock;
+
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+    use windows::core::PCWSTR;
+
+    /// The job every mpv goes into. Its handle stays open until `scl` exits.
+    static JOB: OnceLock<Option<usize>> = OnceLock::new();
+
+    /// A job that kills its processes when its last handle closes.
+    pub(super) fn create() -> Option<HANDLE> {
+        // SAFETY: plain Win32 calls; `limits` outlives the call that reads it.
+        unsafe {
+            let job = CreateJobObjectW(None, PCWSTR::null()).ok()?;
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+            .ok()?;
+            Some(job)
+        }
+    }
+
+    pub(super) fn assign(job: HANDLE, child: &Child) -> bool {
+        // SAFETY: both handles are open: the job's for the life of `scl` (or
+        // the test), the child's for the life of `child`.
+        unsafe { AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())).is_ok() }
+    }
+
+    /// Make `child` end when `scl` does. Best effort: if Windows refuses,
+    /// `Drop` still stops it on a normal quit.
+    pub(super) fn end_with_scl(child: &Child) {
+        let job = JOB.get_or_init(|| create().map(|job| job.0 as usize));
+        if let Some(job) = *job {
+            assign(HANDLE(job as *mut _), child);
+        }
+    }
+}
+
 /// Extract the owning pid from a `soundclied-mpv-<pid>.sock` file name.
 pub fn pid_from_socket_name(name: &str) -> Option<i32> {
     let rest = name
@@ -167,9 +223,8 @@ pub fn pid_from_socket_name(name: &str) -> Option<i32> {
 
 /// Kill mpv processes orphaned by a previous `scl` that was killed (SIGKILL
 /// gives no chance to run Drop). Sockets whose owning pid is still alive are
-/// left alone so a second `scl` cannot disturb a running session. (Windows
-/// pipes vanish with their process, and closing the console window ends mpv
-/// with it, so there is nothing to reap there.)
+/// left alone so a second `scl` cannot disturb a running session. (On
+/// Windows, [`job`] makes mpv end with `scl`, so there is nothing to reap.)
 #[cfg(unix)]
 pub fn reap_stale_mpv() {
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
@@ -251,6 +306,8 @@ impl MpvPlayer {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| PlayerError::Spawn(e.to_string()))?;
+        #[cfg(windows)]
+        job::end_with_scl(&child);
 
         let stream = Self::connect(&socket).await?;
         let (read_half, mut write_half) = tokio::io::split(stream);
@@ -461,6 +518,30 @@ mod tests {
         // Cannot set env safely in parallel tests; just ensure the helper works.
         let bin = mpv_binary();
         assert!(!bin.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_in_the_job_ends_when_the_job_closes() {
+        let mut child = Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("spawn ping");
+        let job = job::create().expect("create a job object");
+        assert!(job::assign(job, &child), "assign ping to the job");
+        // What happens to the real job when `scl` exits.
+        // SAFETY: `job` is open and closed once, here.
+        unsafe { windows::Win32::Foundation::CloseHandle(job) }.expect("close the job");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while child.try_wait().expect("poll ping").is_none() {
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("ping outlived its job");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]
