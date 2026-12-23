@@ -124,9 +124,46 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}.tar.gz
 
+  windows:
+    name: scl-windows-amd64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-windows-
+
+      # PlayReady (DRM) playback is built in; there is no helper binary.
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target/release/scl.exe, README.md, LICENSE dist/
+          ./dist/scl.exe --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Compress-Archive -Path dist/* -DestinationPath scl-windows-amd64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scl-windows-amd64
+          path: scl-windows-amd64.zip
+
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, linux]
+    needs: [macos, linux, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
