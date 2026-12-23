@@ -3,7 +3,20 @@
 //! real terminal, so it isn't covered here.
 
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+
+/// `scl`'s stdout. A run that fails panics with its exit status and stderr, so
+/// a test on a platform nobody has at hand says what actually went wrong.
+fn stdout_of(output: Output) -> String {
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        output.status.success(),
+        "scl exited with {}\n--- stderr ---\n{}\n--- stdout ---\n{stdout}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr),
+    );
+    stdout
+}
 
 fn run(input: &str) -> String {
     let bin = env!("CARGO_BIN_EXE_scl");
@@ -11,7 +24,7 @@ fn run(input: &str) -> String {
         .arg("--no-color")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("spawn scl");
     child
@@ -20,8 +33,7 @@ fn run(input: &str) -> String {
         .expect("stdin")
         .write_all(input.as_bytes())
         .expect("write commands");
-    let output = child.wait_with_output().expect("wait scl");
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    stdout_of(child.wait_with_output().expect("wait scl"))
 }
 
 /// Run `scl` with an isolated `XDG_CONFIG_HOME` holding the given
@@ -42,7 +54,7 @@ fn run_with_config(input: &str, config_toml: &str) -> String {
         .env("XDG_CONFIG_HOME", &dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("spawn scl");
     child
@@ -52,9 +64,8 @@ fn run_with_config(input: &str, config_toml: &str) -> String {
         .write_all(input.as_bytes())
         .expect("write commands");
     let output = child.wait_with_output().expect("wait scl");
-    let out = String::from_utf8_lossy(&output.stdout).into_owned();
     let _ = std::fs::remove_dir_all(&dir);
-    out
+    stdout_of(output)
 }
 
 #[test]
