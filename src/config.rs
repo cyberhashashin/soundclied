@@ -18,6 +18,10 @@ use std::os::unix::fs::OpenOptionsExt;
 /// else `~/.config/soundclied`, and `%APPDATA%\soundclied` on Windows (which
 /// has no `HOME`).
 pub fn config_dir() -> PathBuf {
+    // Unit tests save sessions and settings: never into the developer's own.
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("soundclied-test-config-{}", std::process::id()));
+    }
     if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(xdg).join("soundclied");
     }

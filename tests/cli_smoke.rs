@@ -18,22 +18,9 @@ fn stdout_of(output: Output) -> String {
     stdout
 }
 
+/// Run `scl` with default settings, away from the developer's own config.
 fn run(input: &str) -> String {
-    let bin = env!("CARGO_BIN_EXE_scl");
-    let mut child = Command::new(bin)
-        .arg("--no-color")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn scl");
-    child
-        .stdin
-        .as_mut()
-        .expect("stdin")
-        .write_all(input.as_bytes())
-        .expect("write commands");
-    stdout_of(child.wait_with_output().expect("wait scl"))
+    run_with_config(input, "")
 }
 
 /// Run `scl` with an isolated `XDG_CONFIG_HOME` holding the given
