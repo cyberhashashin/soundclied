@@ -65,7 +65,8 @@ pub fn print_help(no_color: bool) {
 {b}LOGIN{r}
     Browser: scl opens {SIGNIN_URL}; sign in with Google/Apple/email,
     then scl reads the finished session from your browser profile
-    (Firefox auto; on macOS Chrome/Helium/Brave ask the Keychain once).
+    (Firefox and Safari directly; on macOS Chrome/Brave/Edge ask the Keychain
+    once, and your terminal may need Full Disk Access).
     Paste:   copy the `oauth_token` cookie value from DevTools
     (Application → Cookies → soundcloud.com) and paste it in.
 

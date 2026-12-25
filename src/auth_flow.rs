@@ -19,6 +19,8 @@ pub enum LoginError {
     Unauthorized,
     /// No browser session appeared before the timeout.
     Timeout,
+    /// Nothing appeared, and the system kept these browsers' data from us.
+    Blocked(Vec<String>),
     /// The API could not be reached.
     Api(ApiError),
     /// Reading browser profiles failed.
@@ -40,6 +42,7 @@ impl std::fmt::Display for LoginError {
                 f,
                 "timed out waiting for a browser session — sign in and try again, or paste a token"
             ),
+            Self::Blocked(names) => write!(f, "{}", blocked_message(names)),
             Self::Api(err) => write!(f, "{err}"),
             Self::Browsers(err) => write!(f, "{err}"),
             Self::NoBrowser(err) => write!(
@@ -71,6 +74,18 @@ impl From<std::io::Error> for LoginError {
 impl From<BrowserError> for LoginError {
     fn from(err: BrowserError) -> Self {
         Self::Browsers(err)
+    }
+}
+
+fn blocked_message(names: &[String]) -> String {
+    let names = names.join(", ");
+    if cfg!(target_os = "macos") {
+        format!(
+            "macOS is blocking scl from reading {names} — allow your terminal in System Settings \
+             → Privacy & Security → Full Disk Access, reopen it and log in again, or paste a token"
+        )
+    } else {
+        format!("no permission to read {names} — paste a token instead")
     }
 }
 
@@ -109,27 +124,43 @@ where
         return Err(LoginError::NoBrowser(err.to_string()));
     }
     on_status("waiting for you to finish signing in…");
+    // Say so now: a blocked browser never yields a session, however long we wait.
+    let blocked = tokio::task::spawn_blocking(browsers::blocked_browsers)
+        .await
+        .unwrap_or_default();
+    if !blocked.is_empty() {
+        on_status(&blocked_message(&blocked));
+    }
 
     let deadline = tokio::time::Instant::now() + BROWSER_TIMEOUT;
+    let mut rejected: Vec<String> = Vec::new();
     loop {
         // Cookie reads touch SQLite and (for Chromium) the Keychain: keep them
         // off the async worker.
-        let found = tokio::task::spawn_blocking(browsers::find_token)
+        let known = rejected.clone();
+        let found = tokio::task::spawn_blocking(move || browsers::find_token(&known))
             .await
             .map_err(|err| LoginError::NoBrowser(err.to_string()))??;
         if let Some((token, source)) = found {
             on_status(&format!("found a session in {}", source.browser));
-            match login_with_token(client, token).await {
+            match login_with_token(client, token.clone()).await {
                 Ok(stored) => return Ok(stored),
-                // A stale token from another profile must not abort the flow.
+                // A stale token must not abort the flow: look at the other
+                // browsers right away, then wait for a new one.
                 Err(LoginError::Unauthorized) => {
-                    on_status("that session was already expired — still waiting…");
+                    on_status("that session was already expired — still looking…");
+                    rejected.push(token);
+                    continue;
                 }
                 Err(err) => return Err(err),
             }
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(LoginError::Timeout);
+            return Err(if blocked.is_empty() {
+                LoginError::Timeout
+            } else {
+                LoginError::Blocked(blocked)
+            });
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }

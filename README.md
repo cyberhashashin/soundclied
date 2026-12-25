@@ -159,8 +159,11 @@ scl logout     # forget the session
 - **Browser sign-in (recommended).** `scl` opens SoundCloud's sign-in page.
   You log in however you like (Google, Apple or email, all in your browser),
   and `scl` picks the session up from your browser profile. It reads Firefox
-  directly. On macOS, Chrome, Brave, Edge and Helium ask once for Keychain
-  access to unlock their cookies. On Windows, use Firefox or the paste route.
+  and Safari directly. On macOS, Chrome, Brave, Edge and Helium ask once for
+  Keychain access to unlock their cookies. If macOS blocks `scl` from reading
+  a browser (Safari always is at first), allow your terminal under System
+  Settings → Privacy & Security → Full Disk Access and reopen it. On Windows,
+  use Firefox or the paste route.
   `scl` never sees your password.
 - **Paste a token.** In your browser's DevTools, under Application → Cookies →
   `soundcloud.com`, copy the `oauth_token` value and paste it into
