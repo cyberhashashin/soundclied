@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="https://cyberhashashin.github.io/soundclied/"><b>See the website</b></a>
+</p>
+
+<p align="center">
   <img src="docs/images/demo.gif" alt="A short demo: the home screen, searching for a song and playing it, hovering and clicking the seek bar, an artist's profile, and the now-playing view with cover art" width="900">
 </p>
 

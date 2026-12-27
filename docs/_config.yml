@@ -1,0 +1,9 @@
+# GitHub Pages serves this folder as the website. These files are for people
+# reading the repository, so leave them off the site.
+exclude:
+  - ads.md
+  - auth.md
+  - fairplay.md
+  - playback-restrictions.md
+  - images/demo.gif
+  - images/menu.png
