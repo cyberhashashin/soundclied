@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>soundcli: music in your terminal</title>
+<meta name="description" content="Search and stream music from your terminal, with full mouse support and no browser tab. Free and open source, for macOS, Linux and Windows.">
+<meta name="theme-color" content="#ff5500">
+<link rel="canonical" href="https://cyberhashashin.github.io/soundclied/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="soundcli: music in your terminal">
+<meta property="og:description" content="Search and stream music from your terminal, with full mouse support and no browser tab. For macOS, Linux and Windows.">
+<meta property="og:url" content="https://cyberhashashin.github.io/soundclied/">
+<meta property="og:image" content="https://cyberhashashin.github.io/soundclied/images/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2316161a'/%3E%3Cpath d='M4 4l4 4-4 4M9 12h4' fill='none' stroke='%23ff5500' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+/* Program screens on the left, where to find them on the right, all the way
+   down. Orange opens the page, the app's own window color closes it. */
+@font-face { font-family: Archivo; src: url(fonts/archivo.woff2) format("woff2"); font-weight: 400 900; font-stretch: 100% 125%; font-display: swap; }
+@font-face { font-family: "Page Mono"; src: url(fonts/dejavu-sans-mono.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Page Mono"; src: url(fonts/dejavu-sans-mono-bold.woff2) format("woff2"); font-weight: 700; font-display: swap; }
+
+:root {
+  color-scheme: light;
+  --orange: #ff5500;
+  --ink: #16161a;       /* the terminal window's background */
+  --bar: #28282d;       /* its title bar */
+  --paper: #e8e7ec;
+  --soft: #4c4b55;      /* secondary text on paper */
+  --haze: #a9a8b3;      /* secondary text on ink */
+  --display: Archivo, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Page Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  --gutter: clamp(20px, 4.5vw, 72px);
+}
+* { box-sizing: border-box; margin: 0; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { background: var(--paper); color: var(--ink); font: 400 17px/1.55 var(--display); overflow-x: clip; }
+img, video { display: block; max-width: 100%; height: auto; }
+a { color: inherit; text-underline-offset: .18em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+h1, h2, h3 { font-stretch: 125%; font-weight: 800; letter-spacing: -.02em; line-height: 1.02; text-wrap: balance; }
+code, kbd { font-family: var(--mono); font-size: .88em; }
+.wrap { max-width: 1480px; margin-inline: auto; padding-inline: var(--gutter); }
+.split { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: clamp(32px, 4.5vw, 76px); align-items: center; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 12px; top: 12px; z-index: 9; background: var(--ink); color: #fff; padding: 8px 14px; }
+
+/* ---- opening ---- */
+.hero { background: var(--orange); position: relative; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 28px; padding-block: 22px; font-weight: 600; }
+.top nav { display: flex; flex-wrap: wrap; gap: 8px 26px; }
+.top a { text-decoration: none; }
+.top a:hover { text-decoration: underline; text-decoration-thickness: 2px; }
+.hero .split { padding-block: clamp(12px, 1.6vw, 28px) 28px; }
+.demo { border-radius: 12px; overflow: hidden; background: var(--ink); box-shadow: 0 0 0 1px #0004, 0 34px 70px -18px #3d1400cc; }
+.demo video { width: 100%; }
+.logo { display: block; width: clamp(180px, 20vw, 270px); aspect-ratio: 1096 / 192; background: var(--ink); -webkit-mask: url(images/logo.png) left / contain no-repeat; mask: url(images/logo.png) left / contain no-repeat; }
+.hero h1 { font-size: clamp(2.5rem, 4.4vw, 4.2rem); }
+.lede { margin-top: 18px; font-size: 1.12rem; line-height: 1.5; max-width: 34em; }
+
+.install { margin-top: 30px; border: 0; padding: 0; min-width: 0; }
+.install legend { padding: 0; font-weight: 700; margin-bottom: 10px; }
+.os { display: flex; flex-wrap: wrap; gap: 4px; }
+.os input, .themes input { position: absolute; opacity: 0; pointer-events: none; }
+.os label { padding: 8px 14px; font-weight: 600; font-size: 15px; cursor: pointer; border-radius: 7px 7px 0 0; }
+.os label:hover { background: #0000001a; }
+.os input:checked + label { background: var(--ink); color: #fff; }
+.os input:focus-visible + label { outline: 3px solid var(--ink); outline-offset: 2px; }
+.cmd { display: none; background: var(--ink); color: #f1f0f4; border-radius: 0 8px 8px 8px; padding: 18px; }
+.install:has(#os-unix:checked) .unix, .install:has(#os-win:checked) .win, .install:has(#os-src:checked) .src { display: block; }
+.line { display: flex; align-items: flex-start; gap: 14px; }
+.line + .line, .line + p, p + .line { margin-top: 14px; }
+.line code { flex: 1; min-width: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
+.line code::before { content: "› "; color: var(--orange); }
+.copy { flex: none; font: 600 13px var(--display); color: var(--ink); background: var(--orange); border: 0; border-radius: 5px; padding: 6px 12px; cursor: pointer; min-width: 68px; }
+.copy:hover { background: #ff7a35; }
+.cmd :focus-visible { outline-color: #fff; }
+.cmd p { font-size: 15px; line-height: 1.5; color: #c9c8d1; }
+.cta { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; margin-top: 24px; font-weight: 700; }
+.btn { display: inline-block; background: var(--ink); color: #fff; padding: 13px 22px; border-radius: 8px; text-decoration: none; }
+.btn:hover { background: #000; }
+#wave { height: 10em; overflow: hidden; cursor: crosshair; user-select: none; -webkit-user-select: none; white-space: pre; font: 700 13px/1 var(--mono); color: var(--paper); }
+#wave b { color: var(--ink); }
+
+/* ---- no tab: one character is 15 MB ---- */
+.notab { padding-block: clamp(56px, 7vw, 104px) 0; }
+.notab .panel { margin-top: 0; padding: 34px 26px 24px; container-type: inline-size; }
+.chart { display: grid; gap: 22px; }
+.chart dt { display: flex; justify-content: space-between; gap: 4px 20px; flex-wrap: wrap; font-weight: 700; font-size: 1.08rem; }
+.chart dt span { font-family: var(--mono); font-size: .92em; }
+.panel .chart { grid-template-columns: minmax(0, 1fr); }
+.chart dd { font: 700 calc(100cqw / 36.2)/1.15 var(--mono); white-space: pre; overflow: hidden; margin-top: -14px; }
+.chart .us { color: #d94800; }
+.fine { margin-top: 22px; font-size: 15px; line-height: 1.5; color: var(--soft); }
+.notab h2 + p, .notab p + p { margin-top: 18px; font-size: 1.12rem; line-height: 1.5; max-width: 34em; }
+
+/* ---- screens ---- */
+.screens { padding-block: clamp(56px, 7vw, 104px) clamp(64px, 8vw, 128px); }
+.screens > header { max-width: 44rem; margin-bottom: clamp(40px, 5vw, 72px); }
+h2 { font-size: clamp(2.1rem, 4.4vw, 4rem); }
+header p, .band .say { margin-top: 18px; font-size: 1.12rem; line-height: 1.5; max-width: 36em; }
+.rows { display: grid; gap: clamp(64px, 7.5vw, 120px); }
+/* The captures carry their own shadow: 72px of a 1922px image on each side. */
+.shot { margin: -4.05% -4.05% -4.05%; }
+.shot img { width: 100%; -webkit-mask: linear-gradient(#000 94%, #0000); mask: linear-gradient(#000 94%, #0000); }
+.where h3 { font-size: clamp(1.6rem, 2.3vw, 2.2rem); }
+.where > p { margin-top: 12px; color: var(--soft); max-width: 34em; }
+/* A panel drawn the way scl draws them: the title sits in the border. */
+.panel { position: relative; margin-top: 32px; border: 1.5px solid currentColor; border-radius: 8px; padding: 24px 20px 18px; }
+.panel h4 { position: absolute; top: -.85em; left: 14px; padding-inline: 8px; background: var(--under, var(--paper)); font: 700 14px/1.7 var(--mono); }
+.panel dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px 18px; }
+.panel dt { font-weight: 700; }
+.panel dd { line-height: 1.5; }
+kbd { background: var(--orange); color: var(--ink); font-weight: 700; padding: .16em .5em; border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+
+/* ---- themes: the palettes are the ones in src/theme.rs ---- */
+.band { --a: #ff5500; --m: #969696; --d: #5a5a5a; --under: var(--a); background: var(--a); padding-block: clamp(60px, 7vw, 108px); transition: background-color .35s; }
+.band:has(#t-dracula:checked)   { --a: #bd93f9; --m: #6272a4; --d: #44475a; }
+.band:has(#t-nord:checked)      { --a: #88c0d0; --m: #81a1c1; --d: #4c566a; }
+.band:has(#t-gruvbox:checked)   { --a: #fabd2f; --m: #a89984; --d: #665c54; }
+.band:has(#t-monokai:checked)   { --a: #66d9ef; --m: #a6a690; --d: #75715e; }
+.band:has(#t-solarized:checked) { --a: #268bd2; --m: #839496; --d: #586e75; }
+.band:has(#t-matrix:checked)    { --a: #00ff41; --m: #00b33c; --d: #007a29; }
+.band:has(#t-mono:checked)      { --a: #f0f0f0; --m: #a0a0a0; --d: #646464; }
+.term { background: var(--ink); border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px #0005, 0 34px 70px -20px #000a; }
+.term .bar { background: var(--bar); color: #a5a4ab; font: 400 clamp(8px, 1vw, 13px)/1 var(--mono); padding: 1.15em; text-align: center; position: relative; }
+.term .bar::before { content: ""; position: absolute; left: 1.4em; top: 50%; width: .95em; height: .95em; border-radius: 50%; transform: translateY(-50%); background: #ff5f57; box-shadow: 1.5em 0 #febc2e, 3em 0 #28c840; }
+.screen { padding: 1.8% 2% 2.2%; }
+.screen > div { container-type: inline-size; }
+/* 100 columns at .602em each, so the capture scales like an image. */
+.term pre { font: 400 calc(100cqw / 60.3)/1.165 var(--mono); color: #dcdce0; white-space: pre; font-variant-ligatures: none; }
+.term i { font-style: normal; }
+.term .a { color: var(--a); } .term .m { color: var(--m); } .term .d { color: var(--d); } .term .b { font-weight: 700; }
+.ic { display: inline-block; width: .602em; height: .62em; background: currentColor; vertical-align: -.02em; }
+.ic.prev { clip-path: polygon(0 10%, 14% 10%, 14% 50%, 55% 10%, 55% 50%, 100% 10%, 100% 90%, 55% 50%, 55% 90%, 14% 50%, 14% 90%, 0 90%); }
+.ic.next { clip-path: polygon(100% 10%, 86% 10%, 86% 50%, 45% 10%, 45% 50%, 0 10%, 0 90%, 45% 50%, 45% 90%, 86% 50%, 86% 90%, 100% 90%); }
+.ic.pause { clip-path: polygon(8% 0, 38% 0, 38% 100%, 8% 100%, 8% 0, 62% 0, 92% 0, 92% 100%, 62% 100%, 62% 0); }
+.themes { border: 0; padding: 0; margin-top: 26px; min-width: 0; }
+.themes legend { padding: 0; font-weight: 700; margin-bottom: 8px; }
+.themes label { display: flex; align-items: center; gap: 12px; padding: 7px 12px; border-radius: 6px; cursor: pointer; font: 400 15px/1.4 var(--mono); }
+.themes label::before { content: "›"; opacity: 0; }
+.themes label:hover { background: #0000001f; }
+.themes input:checked + label { background: var(--ink); color: #fff; font-weight: 700; }
+.themes input:checked + label::before { opacity: 1; color: var(--a); }
+.themes input:focus-visible + label { outline: 3px solid var(--ink); outline-offset: 2px; }
+.themes label span { margin-left: auto; display: flex; padding: 3px; background: var(--ink); border-radius: 4px; }
+.themes label span b { width: 15px; height: 13px; }
+.band kbd { background: var(--ink); color: #fff; }
+.band .find { margin-top: 24px; }
+.band h2, .rest h2 { font-size: clamp(1.9rem, 3vw, 2.8rem); }
+
+/* ---- the rest ---- */
+.rest { background: var(--ink); color: #f1f0f4; padding-block: clamp(64px, 8vw, 120px) 40px; }
+.rest :focus-visible { outline-color: var(--orange); }
+.rest .split { align-items: start; }
+.menu { margin-top: 22px; display: grid; }
+.menu div { display: grid; grid-template-columns: 13.5em minmax(0, 1fr); gap: 4px 20px; padding: 9px 12px; margin-inline: -12px; border-radius: 6px; }
+.menu dt { font: 700 15px/1.6 var(--mono); }
+.menu dd { color: var(--haze); }
+.menu div:hover { background: var(--bar); }
+.menu div:hover dt { color: var(--orange); }
+.get ul { list-style: none; padding: 0; margin-top: 26px; }
+.get li a { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; background: var(--orange); color: var(--ink); padding: 14px 18px; border-radius: 8px; text-decoration: none; font-weight: 800; font-size: 1.1rem; }
+.get li + li { margin-top: 8px; }
+.get li a:hover { background: #ff7a35; }
+.get li code { font-size: 13px; overflow-wrap: anywhere; }
+.get p { margin-top: 18px; color: var(--haze); }
+.get p a, .notes a, footer a { color: #f1f0f4; }
+.notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px clamp(28px, 4vw, 64px); margin-top: clamp(56px, 7vw, 96px); padding-top: 40px; border-top: 1px solid #3d3d45; }
+.notes h3 { font-size: 1.3rem; line-height: 1.15; }
+.notes p { margin-top: 10px; color: var(--haze); }
+footer { margin-top: clamp(56px, 7vw, 96px); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 48px; color: var(--haze); font-size: 15px; }
+footer p { max-width: 46em; }
+footer nav { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+
+@media (min-width: 961px) { .get { position: sticky; top: 40px; } }
+@media (max-width: 960px) {
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .notes { grid-template-columns: minmax(0, 1fr); }
+  .rows { gap: 76px; }
+}
+@media (max-width: 520px) {
+  .menu div { grid-template-columns: minmax(0, 1fr); }
+  .shot { margin-inline: -5%; }
+  .panel { padding-inline: 16px; }
+  #wave { font-size: 10px; }
+  .top nav { gap: 8px 15px; font-size: 15px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .shot, .band .term { animation: slide linear both; animation-timeline: view(); animation-range: entry 0% cover 32%; }
+    @keyframes slide { from { transform: translateX(-56px); } }
+  }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .band { transition: none; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#screens">Skip to the screens</a>
+
+<div class="hero" id="top">
+  <div class="wrap">
+    <div class="top">
+      <a class="logo" href="#top" role="img" aria-label="soundcli"></a>
+      <nav aria-label="Page">
+        <a href="#no-tab">Why</a>
+        <a href="#screens">Screens</a>
+        <a href="#themes">Themes</a>
+        <a href="#get">Download</a>
+        <a href="https://github.com/cyberhashashin/soundclied">GitHub</a>
+      </nav>
+    </div>
+
+    <div class="split">
+      <div>
+        <div class="demo">
+          <video id="demo" width="1836" height="1072" poster="images/demo-poster.jpg" muted loop playsinline preload="metadata" aria-label="A 37-second demo of scl: the home screen, searching for a song and playing it, seeking, an artist's profile, and the now-playing view with cover art">
+            <source src="images/demo.mp4" type="video/mp4">
+          </video>
+        </div>
+      </div>
+
+      <div>
+        <h1>Music in your terminal</h1>
+        <p class="lede">Listen without keeping a browser tab open, in about 40 MB of memory on a Mac. Type a song and press Enter, or click anything you see. You don't need an account to start.</p>
+
+        <fieldset class="install">
+          <legend>Install it</legend>
+          <div class="os">
+            <input type="radio" name="os" id="os-unix" checked><label for="os-unix">macOS and Linux</label>
+            <input type="radio" name="os" id="os-win"><label for="os-win">Windows</label>
+            <input type="radio" name="os" id="os-src"><label for="os-src">Source</label>
+          </div>
+          <div class="cmd unix">
+            <div class="line"><code>curl -fsSL https://raw.githubusercontent.com/cyberhashashin/soundclied/main/install.sh | sh</code><button class="copy" type="button">Copy</button></div>
+            <p>Then open a new terminal window and type <code>scl</code>. The installer also offers to install mpv, which plays the audio.</p>
+          </div>
+          <div class="cmd win">
+            <div class="line"><code>winget install shinchiro.mpv</code><button class="copy" type="button">Copy</button></div>
+            <p>Then unzip <a href="https://github.com/cyberhashashin/soundclied/releases/latest/download/scl-windows-amd64.zip">scl-windows-amd64.zip</a> and run <code>scl.exe</code> from Windows Terminal or PowerShell.</p>
+          </div>
+          <div class="cmd src">
+            <div class="line"><code>git clone https://github.com/cyberhashashin/soundclied.git
+cd soundclied
+cargo build --release</code><button class="copy" type="button">Copy</button></div>
+            <p>You need stable Rust, and mpv to play audio. The program lands in <code>target/release/scl</code>.</p>
+          </div>
+        </fieldset>
+
+        <div class="cta">
+          <a class="btn" href="https://github.com/cyberhashashin/soundclied">View it on GitHub</a>
+          <a href="#get">All downloads</a>
+        </div>
+      </div>
+    </div>
+  </div>
+  <pre id="wave" aria-hidden="true"></pre>
+</div>
+
+<main>
+<section class="notab wrap" id="no-tab">
+  <div class="split">
+    <div class="panel">
+      <h4>memory in use</h4>
+      <dl class="chart">
+        <dt>scl <span>7 to 15 MB</span></dt>
+        <dd class="us" aria-hidden="true">#</dd>
+        <dt>scl with its player, music on <span>39 to 47 MB</span></dt>
+        <dd class="us" aria-hidden="true">###</dd>
+        <dt>A music site in Safari, music on <span>751 to 868 MB</span></dt>
+        <dd aria-hidden="true">##################################################::::::::</dd>
+      </dl>
+      <p class="fine">Lowest to highest reading over four to five minutes on one Mac, one character for every 15 MB. The Safari number is the tab's own process. Measured with the current source code: the 0.1.0 download uses more, and the next release brings it down.</p>
+    </div>
+    <div>
+      <h2>Close the tab</h2>
+      <p>I made this so I don't need a tab open to listen to music.</p>
+      <p>With a song playing, <code>scl</code> and mpv, the player it uses for sound, take about 40 MB between them. A music streaming site playing in a Safari tab took more than 750 MB.</p>
+    </div>
+  </div>
+</section>
+
+<section class="screens wrap" id="screens">
+  <header>
+    <h2>Every screen, and where to find it</h2>
+    <p>Each one is a tab, a word or a click away.</p>
+  </header>
+
+  <div class="rows">
+    <article class="split">
+      <div class="shot"><img src="images/home.png" width="1922" height="1156" alt="The home screen: recently played, trending now, fresh finds and recent playlists, with the player line at the bottom"></div>
+      <div class="where">
+        <h3>Home</h3>
+        <p>What you played last, what's trending and some fresh finds. Log in and it fills with your likes and your mixes.</p>
+        <div class="panel">
+          <h4>where to find it</h4>
+          <dl>
+            <dt>Tab</dt><dd>The first one, <kbd>/home</kbd></dd>
+            <dt>Start</dt><dd>It opens when you run <kbd>scl</kbd></dd>
+          </dl>
+        </div>
+      </div>
+    </article>
+
+    <article class="split">
+      <div class="shot"><img src="images/search.png" width="1922" height="868" loading="lazy" alt="Search results for nujabes in a table of titles, artists and times, with the row under the mouse lit up"></div>
+      <div class="where">
+        <h3>Search</h3>
+        <p>Click a result to play it and queue the rest of the list. Right-click to add one song to the queue.</p>
+        <div class="panel">
+          <h4>where to find it</h4>
+          <dl>
+            <dt>Type</dt><dd>Any song name, then Enter</dd>
+            <dt>Narrow</dt><dd><kbd>find albums nujabes</kbd></dd>
+            <dt>Shell</dt><dd><kbd>scl search nujabes</kbd></dd>
+          </dl>
+        </div>
+      </div>
+    </article>
+
+    <article class="split">
+      <div class="shot"><img src="images/profile.png" width="1922" height="1156" loading="lazy" alt="The profile of bonobo, with an avatar and banner drawn in text characters above their popular tracks"></div>
+      <div class="where">
+        <h3>Profiles</h3>
+        <p>Avatars and banners drawn in text, with tabs for popular tracks, albums, playlists and likes.</p>
+        <div class="panel">
+          <h4>where to find it</h4>
+          <dl>
+            <dt>Click</dt><dd>Any person's name</dd>
+            <dt>Type</dt><dd><kbd>profile @bonobo</kbd></dd>
+            <dt>Tab</dt><dd><kbd>/profile</kbd> is your own</dd>
+          </dl>
+        </div>
+      </div>
+    </article>
+
+    <article class="split">
+      <div class="shot"><img src="images/live.png" width="1922" height="804" loading="lazy" alt="The now-playing view: pixelated cover art beside the song title, moving level bars and progress"></div>
+      <div class="where">
+        <h3>Now playing</h3>
+        <p>The album art in terminal pixels, with level bars that move while the song plays.</p>
+        <div class="panel">
+          <h4>where to find it</h4>
+          <dl>
+            <dt>Click</dt><dd>The song title, bottom left</dd>
+            <dt>Type</dt><dd><kbd>live</kbd>, or <kbd>cover</kbd> for just the art</dd>
+          </dl>
+        </div>
+      </div>
+    </article>
+
+    <article class="split">
+      <div class="shot"><img src="images/command-menu.png" width="1922" height="1156" loading="lazy" alt="The command menu open under the prompt after typing /p, listing commands such as play, playlists, pause and profile with a description of each"></div>
+      <div class="where">
+        <h3>The command menu</h3>
+        <p>Every command with a line on what it does. Keep typing to filter it, so there's nothing to memorize.</p>
+        <div class="panel">
+          <h4>where to find it</h4>
+          <dl>
+            <dt>Type</dt><dd><kbd>/</kbd> in the prompt</dd>
+            <dt>Keys</dt><dd><kbd>?</kbd> lists every shortcut</dd>
+          </dl>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="band" id="themes">
+  <div class="wrap split">
+    <div class="term" role="img" aria-label="Search results in scl, drawn in the theme you pick">
+      <div class="bar">scl</div>
+      <div class="screen"><div><pre aria-hidden="true">   <i class="m">✻ /home   ✶ /trending   ✧ /explore   ✷ /likes   ◉ /profile   ? /help </i>
+<i class="d">╭─ </i><i class="a b">tracks for “nujabes” </i><i class="d">──────────────────────────────────────────────────────────────────────────╮┃</i>
+<i class="d">│   #  TITLE                                                        ARTIST                   TIME │┃</i>
+<i class="d">├─────────────────────────────────────────────────────────────────────────────────────────────────┤┃</i>
+<i class="d">│ </i><i class="a b">▶ 1  Nujabes - Aruarian Dance                                     tetsujin                 4:10 </i><i class="d">│┃</i>
+<i class="d">│   </i>2  Nujabes - Feather                                            Denis Medvedev 3         <i class="d">2:55 │┃</i>
+<i class="d">│   </i>3  lady brown - Nujabes                                         Hyuk Jo                  <i class="d">3:18 │┃</i>
+<i class="d">│   </i>4  Nujabes - Luv(sic) Part 3                                    taenacity2               <i class="d">5:36 │┃</i>
+<i class="d">│   </i>5  Nujabes - Lady Brown (feat. Cise Starr)                      newbomb                  <i class="d">3:18 │┃</i>
+<i class="d">│   </i>6  Counting Stars- Nujabes                                      GlizzyGod.aif            <i class="d">4:07 │</i>
+<i class="d">│   </i>7  Hikari [Produced by Nujabes]                                 Substantial              <i class="d">4:20 │</i>
+<i class="d">│   </i>8  Nujabes - Another Reflection                                 ekital                   <i class="d">3:44 │</i>
+<i class="d">│   </i>9  Reflection Eternal -  Nujabes                                Modal sounds             <i class="d">4:19 │</i>
+<i class="d">│  </i>10  Imaginary Folklore- Nujabes                                  bb0ychris                <i class="d">5:16 │</i>
+<i class="d">│  </i>11  Nujabes - Yes (featuring Pase Rock)                          VAULTUNES                <i class="d">7:51 │</i>
+<i class="d">│  </i>12  Tsurugi No Mai - Nujabes                                     Modal sounds             <i class="d">3:27 │</i>
+  <i class="a b">↓ 14 more lines</i>
+
+<i class="d">╭──────────────────────────────────────────────────────────────────────────────────────────────────╮</i>
+<i class="d">│ </i><i class="a">› </i> <i class="d">type a song or / for commands                                                                 │</i>
+<i class="d">╰──────────────────────────────────────────────────────────────────────────────────────────────────╯</i>
+ <i class="a">▶ </i><i class="b">Nujabes - Aruarian Dance — tetsu…   </i><i class="m"><span class="ic prev"></span>  </i><i class="a b"><span class="ic pause"></span>  </i><i class="m"><span class="ic next"></span>  </i><i class="a">╸</i><i class="d">──────────────────────── 0:07 / 4:10  ⇄ ↻  − </i><i class="m">50% </i><i class="d">+</i></pre></div></div>
+    </div>
+    <div>
+      <h2>Eight themes</h2>
+      <fieldset class="themes">
+        <legend>Try one on this screen</legend>
+        <input type="radio" name="theme" id="t-default" checked><label for="t-default">default<span aria-hidden="true"><b style="background:#ff5500"></b><b style="background:#969696"></b><b style="background:#78c878"></b><b style="background:#ff6464"></b><b style="background:#5a5a5a"></b></span></label>
+        <input type="radio" name="theme" id="t-dracula"><label for="t-dracula">dracula<span aria-hidden="true"><b style="background:#bd93f9"></b><b style="background:#6272a4"></b><b style="background:#50fa7b"></b><b style="background:#ff5555"></b><b style="background:#44475a"></b></span></label>
+        <input type="radio" name="theme" id="t-nord"><label for="t-nord">nord<span aria-hidden="true"><b style="background:#88c0d0"></b><b style="background:#81a1c1"></b><b style="background:#a3be8c"></b><b style="background:#bf616a"></b><b style="background:#4c566a"></b></span></label>
+        <input type="radio" name="theme" id="t-gruvbox"><label for="t-gruvbox">gruvbox<span aria-hidden="true"><b style="background:#fabd2f"></b><b style="background:#a89984"></b><b style="background:#b8bb26"></b><b style="background:#fb4934"></b><b style="background:#665c54"></b></span></label>
+        <input type="radio" name="theme" id="t-monokai"><label for="t-monokai">monokai<span aria-hidden="true"><b style="background:#66d9ef"></b><b style="background:#a6a690"></b><b style="background:#a6e22e"></b><b style="background:#f92672"></b><b style="background:#75715e"></b></span></label>
+        <input type="radio" name="theme" id="t-solarized"><label for="t-solarized">solarized<span aria-hidden="true"><b style="background:#268bd2"></b><b style="background:#839496"></b><b style="background:#859900"></b><b style="background:#dc322f"></b><b style="background:#586e75"></b></span></label>
+        <input type="radio" name="theme" id="t-matrix"><label for="t-matrix">matrix<span aria-hidden="true"><b style="background:#00ff41"></b><b style="background:#00b33c"></b><b style="background:#00ff41"></b><b style="background:#ff3131"></b><b style="background:#007a29"></b></span></label>
+        <input type="radio" name="theme" id="t-mono"><label for="t-mono">mono<span aria-hidden="true"><b style="background:#f0f0f0"></b><b style="background:#a0a0a0"></b><b style="background:#c8c8c8"></b><b style="background:#dcdcdc"></b><b style="background:#646464"></b></span></label>
+      </fieldset>
+      <div class="panel find">
+        <h4>where to find it</h4>
+        <dl><dt>Type</dt><dd><kbd>themes</kbd>, then ↑ and ↓ to preview</dd></dl>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="rest">
+  <div class="wrap">
+    <div class="split">
+      <div>
+        <h2>What else you can type</h2>
+        <dl class="menu">
+          <div><dt>/play &lt;song&gt;</dt><dd>Play a song, then keep going with similar tracks</dd></div>
+          <div><dt>/trending</dt><dd>What's hot right now</dd></div>
+          <div><dt>/explore</dt><dd>Editorial rows, curated playlists and genres</dd></div>
+          <div><dt>/genres</dt><dd>The charts, genre by genre</dd></div>
+          <div><dt>/queue</dt><dd>See and change what plays next</dd></div>
+          <div><dt>/restore</dt><dd>Pick up your last session where it stopped</dd></div>
+          <div><dt>/alt</dt><dd>Other uploads of the current track</dd></div>
+          <div><dt>/comments</dt><dd>What people said about it</dd></div>
+          <div><dt>/likes</dt><dd>Your liked tracks, once you log in</dd></div>
+          <div><dt>/stream</dt><dd>New tracks from people you follow, once you log in</dd></div>
+          <div><dt>/mix</dt><dd>Your mixes and artist stations</dd></div>
+        </dl>
+      </div>
+
+      <div class="get" id="get">
+        <h2>Where to get it</h2>
+        <ul>
+          <li><a href="https://github.com/cyberhashashin/soundclied/releases/latest/download/scl-macos-universal.tar.gz">macOS <code>any Mac, .tar.gz</code></a></li>
+          <li><a href="https://github.com/cyberhashashin/soundclied/releases/latest/download/scl-linux-amd64.tar.gz">Linux <code>x86_64, .tar.gz</code></a></li>
+          <li><a href="https://github.com/cyberhashashin/soundclied/releases/latest/download/scl-linux-arm64.tar.gz">Linux on ARM <code>arm64, .tar.gz</code></a></li>
+          <li><a href="https://github.com/cyberhashashin/soundclied/releases/latest/download/scl-windows-amd64.zip">Windows <code>x86_64, .zip</code></a></li>
+        </ul>
+        <p>These are the ready-made builds of the latest release. You also need <a href="https://mpv.io">mpv</a>. The <a href="https://github.com/cyberhashashin/soundclied#download-it-yourself">setup notes</a> cover where to put the files, and the <a href="https://github.com/cyberhashashin/soundclied/releases">releases page</a> has checksums and older versions.</p>
+      </div>
+    </div>
+
+    <div class="notes">
+      <div>
+        <h3>Small and open source</h3>
+        <p>One small program written in Rust, plus mpv for the sound. The code is on GitHub under the MIT license.</p>
+      </div>
+      <div>
+        <h3>Your login stays with you</h3>
+        <p>Logging in is optional and happens in your own browser, so <code>scl</code> never sees your password. The login is stored on your computer. There is no telemetry.</p>
+      </div>
+      <div>
+        <h3>It works in scripts</h3>
+        <p><code>scl search nujabes</code> prints results and exits. Pipe commands in and it switches to plain lines. <code>NO_COLOR</code> is respected.</p>
+      </div>
+    </div>
+
+    <footer>
+      <p>soundcli is an independent project, not affiliated with or endorsed by any music service. Please support the artists you listen to.</p>
+      <nav aria-label="Project">
+        <a href="https://github.com/cyberhashashin/soundclied">Source</a>
+        <a href="https://github.com/cyberhashashin/soundclied/issues">Report a problem</a>
+        <a href="https://github.com/cyberhashashin/soundclied/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/cyberhashashin/soundclied/blob/main/LICENSE">MIT license</a>
+      </nav>
+    </footer>
+  </div>
+</section>
+</main>
+
+<script>
+(function () {
+  var still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // The demo plays by itself unless the visitor asked for less motion.
+  // Clicking it pauses or plays it.
+  var demo = document.getElementById('demo');
+  demo.addEventListener('click', function () { if (demo.paused) demo.play(); else demo.pause(); });
+  if (!still) { var p = demo.play(); if (p) p.catch(function () {}); }
+
+  document.querySelectorAll('.copy').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var code = button.previousElementSibling;
+      function done(text) { button.textContent = text; setTimeout(function () { button.textContent = 'Copy'; }, 1600); }
+      function select() { getSelection().selectAllChildren(code); done('Selected'); }
+      if (!navigator.clipboard) return select();
+      navigator.clipboard.writeText(code.textContent).then(function () { done('Copied'); }, select);
+    });
+  });
+
+  // A waveform in plain text, shaded with the characters scl draws profile
+  // banners with. Like scl's seek bar, it shows the time under the mouse.
+  var wave = document.getElementById('wave'), RAMP = '.:-=+*#%@';
+  var LENGTH = 250, ROWS = 10, played = 0.3, hover = null, cols = 0;
+  function level(i) {
+    var v = Math.abs(Math.sin(i * 0.21) * 0.55 + Math.sin(i * 0.083 + 1) * 0.35 + Math.sin(i * 1.7) * 0.22);
+    var n = Math.sin(i * 127.1) * 43758.5453;
+    return Math.min(1, 0.14 + v * 0.66 + (n - Math.floor(n)) * 0.26);
+  }
+  function time(f) { var s = Math.round(f * LENGTH); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+  function draw() {
+    var at = Math.round((hover === null ? played : hover) * cols / 3) * 3, html = '';
+    for (var row = 0; row < ROWS; row++) {
+      var line = '';
+      for (var x = 0; x < cols; x++) {
+        // Bars are two characters wide with a gap; the first row is the label's.
+        var depth = x % 3 === 2 ? -1 : level((x - x % 3) / 3) * (ROWS - 1) - (ROWS - 1 - row);
+        line += depth <= 0 ? ' ' : RAMP[Math.min(RAMP.length - 1, Math.floor(depth * 1.6))];
+      }
+      if (row === 0) {
+        var text = hover === null ? '' : time(hover) + ' / ' + time(1);
+        var start = Math.min(Math.max(1, at - (text.length >> 1)), cols - text.length - 2);
+        html += '<b>' + ' '.repeat(start) + text + '</b>\n';
+      } else html += '<b>' + line.slice(0, at) + '</b>' + line.slice(at) + '\n';
+    }
+    wave.innerHTML = html;
+  }
+  function size() { cols = Math.ceil(wave.clientWidth / (parseFloat(getComputedStyle(wave).fontSize) * 0.602)); draw(); }
+  function point(e) { return Math.min(1, Math.max(0, (e.clientX - wave.getBoundingClientRect().left) / wave.clientWidth)); }
+  wave.addEventListener('pointermove', function (e) { hover = point(e); draw(); });
+  wave.addEventListener('pointerleave', function () { hover = null; draw(); });
+  wave.addEventListener('click', function (e) { played = point(e); draw(); });
+  addEventListener('resize', size);
+  size();
+  if (!still) setInterval(function () { played = played >= 1 ? 0 : played + 1 / LENGTH; if (hover === null) draw(); }, 1000);
+})();
+</script>
+</body>
+</html>

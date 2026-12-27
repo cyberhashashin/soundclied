@@ -8,6 +8,8 @@ use std::time::Duration;
 use crate::api::{ApiError, Client};
 use crate::auth::{self, AuthToken};
 use crate::browsers::{self, BrowserError};
+use crate::default_browser::{self, DefaultBrowser, Family};
+use crate::sign_in_window::SignInWindow;
 
 pub const SIGNIN_URL: &str = "https://soundcloud.com/signin";
 pub const BROWSER_TIMEOUT: Duration = Duration::from_secs(300);
@@ -19,12 +21,18 @@ pub enum LoginError {
     Unauthorized,
     /// No browser session appeared before the timeout.
     Timeout,
+    /// Nothing appeared, and the system kept these browsers' data from us.
+    Blocked(Vec<String>),
     /// The API could not be reached.
     Api(ApiError),
     /// Reading browser profiles failed.
     Browsers(BrowserError),
     /// The browser could not be opened at all.
     NoBrowser(String),
+    /// The sign-in window was closed before there was a session.
+    WindowClosed,
+    /// Ctrl-C while waiting.
+    Cancelled,
     /// Storing the token failed.
     Storage(String),
 }
@@ -40,12 +48,18 @@ impl std::fmt::Display for LoginError {
                 f,
                 "timed out waiting for a browser session — sign in and try again, or paste a token"
             ),
+            Self::Blocked(names) => write!(f, "{}", blocked_message(names)),
             Self::Api(err) => write!(f, "{err}"),
             Self::Browsers(err) => write!(f, "{err}"),
             Self::NoBrowser(err) => write!(
                 f,
                 "could not open a browser ({err}) — open {SIGNIN_URL} yourself and paste the token"
             ),
+            Self::WindowClosed => write!(
+                f,
+                "the window was closed before you were signed in — try again, or paste a token"
+            ),
+            Self::Cancelled => write!(f, "cancelled"),
             Self::Storage(err) => write!(f, "could not store the session: {err}"),
         }
     }
@@ -74,6 +88,18 @@ impl From<BrowserError> for LoginError {
     }
 }
 
+fn blocked_message(names: &[String]) -> String {
+    let names = names.join(", ");
+    if cfg!(target_os = "macos") {
+        format!(
+            "macOS is blocking scl from reading {names} — allow your terminal in System Settings \
+             → Privacy & Security → Full Disk Access, reopen it and log in again, or paste a token"
+        )
+    } else {
+        format!("no permission to read {names} — paste a token instead")
+    }
+}
+
 /// Validate a token against `/me`, store it and return the session record.
 pub async fn login_with_token(client: &Client, token: String) -> Result<AuthToken, LoginError> {
     client.set_auth_token(Some(token.clone()));
@@ -93,8 +119,12 @@ pub async fn login_with_token(client: &Client, token: String) -> Result<AuthToke
     Ok(stored)
 }
 
-/// Open SoundCloud sign-in, then poll the local browser profiles until a
-/// session cookie appears, validate it and store it.
+/// Open SoundCloud sign-in in the default browser and wait for the session,
+/// then validate it and store it.
+///
+/// Where the browser's cookies can be read, the page opens in the everyday
+/// browser. Chromium browsers seal theirs outside macOS, so there the page
+/// opens in a window of its own (see [`crate::sign_in_window`]).
 ///
 /// `on_status` receives short progress lines (used by the shell).
 pub async fn login_with_browser<F>(
@@ -104,35 +134,111 @@ pub async fn login_with_browser<F>(
 where
     F: FnMut(&str) + Send,
 {
-    on_status("opening the browser…");
+    let default = tokio::task::spawn_blocking(default_browser::detect)
+        .await
+        .unwrap_or_default();
+    if let Some(browser) = &default
+        && !cfg!(target_os = "macos")
+        && browser.family == Family::Chromium
+    {
+        match SignInWindow::open(&browser.command, SIGNIN_URL) {
+            Ok(window) => return login_in_window(client, browser, window, on_status).await,
+            Err(err) => on_status(&format!("could not start {} ({err})", browser.name)),
+        }
+    }
+
+    let name = default.as_ref().map_or("the browser", |found| found.name);
+    on_status(&format!("opening {name}…"));
     if let Err(err) = open_browser(SIGNIN_URL) {
         return Err(LoginError::NoBrowser(err.to_string()));
     }
     on_status("waiting for you to finish signing in…");
+    // Say so now: a blocked browser never yields a session, however long we wait.
+    let expected = default.clone();
+    let blocked =
+        tokio::task::spawn_blocking(move || browsers::blocked_browsers(expected.as_ref()))
+            .await
+            .unwrap_or_default();
+    if !blocked.is_empty() {
+        on_status(&blocked_message(&blocked));
+    }
 
     let deadline = tokio::time::Instant::now() + BROWSER_TIMEOUT;
+    let mut rejected: Vec<String> = Vec::new();
     loop {
         // Cookie reads touch SQLite and (for Chromium) the Keychain: keep them
         // off the async worker.
-        let found = tokio::task::spawn_blocking(browsers::find_token)
-            .await
-            .map_err(|err| LoginError::NoBrowser(err.to_string()))??;
+        let known = rejected.clone();
+        let expected = default.clone();
+        let found =
+            tokio::task::spawn_blocking(move || browsers::find_token(&known, expected.as_ref()))
+                .await
+                .map_err(|err| LoginError::NoBrowser(err.to_string()))??;
         if let Some((token, source)) = found {
             on_status(&format!("found a session in {}", source.browser));
-            match login_with_token(client, token).await {
+            match login_with_token(client, token.clone()).await {
                 Ok(stored) => return Ok(stored),
-                // A stale token from another profile must not abort the flow.
+                // A stale token must not abort the flow: look at the other
+                // browsers right away, then wait for a new one.
                 Err(LoginError::Unauthorized) => {
-                    on_status("that session was already expired — still waiting…");
+                    on_status("that session was already expired — still looking…");
+                    rejected.push(token);
+                    continue;
                 }
                 Err(err) => return Err(err),
             }
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(LoginError::Timeout);
+            return Err(if blocked.is_empty() {
+                LoginError::Timeout
+            } else {
+                LoginError::Blocked(blocked)
+            });
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }
+}
+
+/// Wait for the user to sign in in `scl`'s own window. However this ends, the
+/// window goes away and its profile, which holds the session, is deleted.
+async fn login_in_window<F>(
+    client: &Client,
+    browser: &DefaultBrowser,
+    mut window: SignInWindow,
+    on_status: &mut F,
+) -> Result<AuthToken, LoginError>
+where
+    F: FnMut(&str) + Send,
+{
+    on_status(&format!(
+        "opened a {} window just for signing in; it closes by itself afterwards",
+        browser.name
+    ));
+    on_status("waiting for you to finish signing in…");
+    let wait = async {
+        let mut rejected: Vec<String> = Vec::new();
+        loop {
+            match window.token().await {
+                Err(_) => return Err(LoginError::WindowClosed),
+                Ok(Some(token)) if !rejected.contains(&token) => {
+                    match login_with_token(client, token.clone()).await {
+                        Err(LoginError::Unauthorized) => rejected.push(token),
+                        done => return done,
+                    }
+                }
+                Ok(_) => {}
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    };
+    let result = tokio::select! {
+        result = tokio::time::timeout(BROWSER_TIMEOUT, wait) => {
+            result.unwrap_or(Err(LoginError::Timeout))
+        }
+        _ = tokio::signal::ctrl_c() => Err(LoginError::Cancelled),
+    };
+    window.close().await;
+    result
 }
 
 pub fn open_browser(url: &str) -> std::io::Result<()> {

@@ -37,8 +37,10 @@ loopback/device-code flow is available with the public client_id.
 1. **Browser-assisted (recommended, works with Google/Apple/email SSO).**
    `scl` opens `https://soundcloud.com/signin` in the user's browser, the user
    signs in however they like (SSO happens entirely in the browser), and `scl`
-   detects the finished session by reading the `oauth_token` cookie from the
-   local browser profile, validates it against api-v2 `/me`, and stores it.
+   gets the `oauth_token` cookie from the browser, validates it against api-v2
+   `/me`, and stores it. The page opens in the default browser
+   (`src/default_browser.rs`). Where that browser's cookies can be read, `scl`
+   reads its profile; otherwise it uses a window of its own (below).
 2. **Paste token.**
    The user copies the `oauth_token` cookie value from DevTools
    (Application → Cookies → `soundcloud.com`) and pastes it into the wizard.
@@ -57,8 +59,8 @@ platform (route 1 is best-effort per browser).
 - `~/Library/Application Support/Firefox/Profiles/<profile>/cookies.sqlite`
 - table `moz_cookies`, columns `name`, `host`, `value` (plain text),
   `expiry` (unix seconds). Multiple profiles → scan all.
-- The DB may be locked while Firefox runs; copy it to a temp file first
-  (WAL is safe to copy for a read).
+- The DB may be locked while Firefox runs; copy it to a temp file first,
+  together with `cookies.sqlite-wal`: a sign-in from a moment ago is only there.
 
 ### Chromium family (Chrome / Brave / Helium / Edge)
 
@@ -71,12 +73,43 @@ platform (route 1 is best-effort per browser).
   - cipher = AES-128-CBC, IV = 0x20 × 16
   - the Keychain read (`security find-generic-password -w -s "<Browser> Safe Storage"`)
     triggers a one-time macOS permission prompt — expected and documented.
-- Windows/Linux use different key protection; paste-token is the fallback there.
+  - from cookie schema 24 (`meta.version`, Chrome 130), the decrypted value
+    starts with the 32-byte SHA-256 of the cookie's host; drop it.
+- Windows seals the key to the browser itself, and Linux keeps it in the
+  desktop's keyring. `scl` does not try to open either: it uses its own window.
+
+### A window of its own (Chromium family on Windows and Linux)
+
+`src/sign_in_window.rs` starts the default browser with an empty, temporary
+profile (`--user-data-dir`) and `--remote-debugging-port`, and polls
+`Storage.getCookies` over the DevTools protocol until the user has signed in.
+Then it closes the browser and deletes the profile.
+
+- The everyday profile is never touched. Chrome 136 and later refuse remote
+  debugging on it anyway.
+- The port only listens on 127.0.0.1, and only while the window is open.
+- `scl` picks the port. With port 0 Chrome picks one, but then sets
+  `navigator.webdriver`, and Google refuses to sign people in to such a
+  browser (checked with Chrome 159: `true` with port 0, `false` otherwise).
+- Snap and Flatpak browsers may only write inside their own folders, so the
+  profile goes there: `~/snap/<name>/common` or `~/.var/app/<id>/data`.
+- `cargo test --lib real_browser -- --ignored` runs the round trip with an
+  installed Chrome and a made-up cookie. CI runs it on all three systems.
+
+### Folders macOS blocks
+
+macOS refuses other apps Safari's data, and can refuse them the Firefox and
+Chrome data folders too (seen on 27.3.1): listing them fails with `Operation
+not permitted`, logged by the kernel as `System Policy: scl deny
+file-read-data`. `scl login` names the blocked browsers. The way in is Full
+Disk Access for the terminal, or a pasted token.
 
 ### Safari
 
 `~/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies`
-is a custom binary format; not supported initially (documented as paste-token).
+is a small binary format (layout in `safari_token`, `src/browsers.rs`). Values
+are plain text, so there is no Keychain prompt, but the folder needs Full Disk
+Access. Only Safari's default profile is read; for others, paste the token.
 
 ## Using the token
 

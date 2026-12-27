@@ -263,6 +263,19 @@ fn process_alive(pid: i32) -> bool {
         .unwrap_or(true)
 }
 
+/// The command that starts mpv, before its arguments.
+fn mpv_command() -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(mpv_binary());
+    // mpv allocates and frees a buffer of about 800 KB for every bit of audio
+    // it converts. macOS keeps such freed blocks around for reuse, and they
+    // pile up to hundreds of MB while a song plays. This tells its allocator
+    // to hand them back, which keeps mpv near 40 MB.
+    #[cfg(target_os = "macos")]
+    command.env("MallocSpaceEfficient", "1");
+    command
+}
+
 impl MpvPlayer {
     /// Spawn mpv in idle mode and connect to its IPC socket.
     pub async fn spawn() -> Result<Self, PlayerError> {
@@ -299,7 +312,7 @@ impl MpvPlayer {
             args.push(format!("--ao={ao}"));
         }
 
-        let child = Command::new(mpv_binary())
+        let child = mpv_command()
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -518,6 +531,15 @@ mod tests {
         // Cannot set env safely in parallel tests; just ensure the helper works.
         let bin = mpv_binary();
         assert!(!bin.is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mpv_starts_with_the_space_saving_allocator() {
+        let command = mpv_command();
+        assert!(command.get_envs().any(|(name, value)| {
+            name == "MallocSpaceEfficient" && value == Some("1".as_ref())
+        }));
     }
 
     #[cfg(windows)]

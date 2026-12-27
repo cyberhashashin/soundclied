@@ -1,14 +1,16 @@
 //! Read SoundCloud's `oauth_token` cookie out of local browser profiles.
 //!
-//! Firefox stores cookies in plain SQLite; Chromium-family browsers encrypt
-//! them on macOS with a key held in the login Keychain (`"<Browser> Safe
-//! Storage"`), so reading those shows a one-time system prompt. Safari is not
-//! supported (paste the token instead). See `docs/auth.md`.
+//! Firefox stores cookies in plain SQLite and Safari in a small binary file;
+//! Chromium-family browsers encrypt them on macOS with a key held in the login
+//! Keychain (`"<Browser> Safe Storage"`), so reading those shows a one-time
+//! system prompt. macOS may ask for Full Disk Access first. See `docs/auth.md`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Command;
+
+use crate::default_browser::{DefaultBrowser, Family};
 
 /// The cookie SoundCloud stores the session token in.
 pub const TOKEN_COOKIE: &str = "oauth_token";
@@ -38,13 +40,17 @@ impl std::fmt::Display for BrowserError {
 
 impl std::error::Error for BrowserError {}
 
-/// Cookie stores to scan, in order: Firefox first (plain SQLite, no prompts).
-const CHROMIUM_VARIANTS: &[(&str, &str)] = &[
-    ("Helium", "net.imput.helium"),
-    ("Chrome", "Google/Chrome"),
-    ("Brave", "BraveSoftware/Brave-Browser"),
-    ("Edge", "Microsoft Edge"),
-    ("Chromium", "Chromium"),
+/// Chromium-family browsers: display name, data folder, and whose "Safe
+/// Storage" key the Keychain holds.
+const CHROMIUM_VARIANTS: &[(&str, &str, &str)] = &[
+    ("Helium", "net.imput.helium", "Helium"),
+    ("Chrome", "Google/Chrome", "Chrome"),
+    ("Brave", "BraveSoftware/Brave-Browser", "Brave"),
+    ("Edge", "Microsoft Edge", "Microsoft Edge"),
+    ("Vivaldi", "Vivaldi", "Vivaldi"),
+    ("Opera", "com.operasoftware.Opera", "Opera"),
+    ("Arc", "Arc/User Data", "Arc"),
+    ("Chromium", "Chromium", "Chromium"),
 ];
 
 fn home() -> Option<PathBuf> {
@@ -94,13 +100,22 @@ pub(crate) fn firefox_profiles_in(bases: &[PathBuf]) -> Vec<PathBuf> {
     profiles
 }
 
+/// The folder of Safari's cookie file (macOS; its default profile).
+fn safari_base() -> Option<PathBuf> {
+    home().map(|home| home.join("Library/Containers/com.apple.Safari/Data/Library/Cookies"))
+}
+
 /// Chromium-family profile directories (`<data dir>/Default`, `Profile N`, ...).
 pub fn chromium_profiles() -> Vec<(String, PathBuf)> {
-    let bases: Vec<(String, PathBuf)> = home()
+    chromium_profiles_in(&chromium_bases())
+}
+
+fn chromium_bases() -> Vec<(String, PathBuf)> {
+    home()
         .map(|home| {
             CHROMIUM_VARIANTS
                 .iter()
-                .flat_map(|(name, dir)| {
+                .flat_map(|(name, dir, _)| {
                     [
                         home.join("Library/Application Support").join(dir),
                         home.join(".config").join(dir),
@@ -110,8 +125,36 @@ pub fn chromium_profiles() -> Vec<(String, PathBuf)> {
                 })
                 .collect()
         })
-        .unwrap_or_default();
-    chromium_profiles_in(&bases)
+        .unwrap_or_default()
+}
+
+/// Browsers that are present but whose data the system refuses to show us.
+/// macOS guards other apps' folders until the terminal has Full Disk Access;
+/// without this check a blocked browser looks the same as a signed-out one.
+/// With a known default browser only that one matters: it has the sign-in page.
+pub fn blocked_browsers(default: Option<&DefaultBrowser>) -> Vec<String> {
+    let mut bases: Vec<(String, PathBuf)> = firefox_bases()
+        .into_iter()
+        .map(|base| ("Firefox".to_string(), base))
+        .collect();
+    bases.extend(safari_base().map(|base| ("Safari".to_string(), base)));
+    bases.extend(chromium_bases());
+    if let Some(default) = default {
+        bases.retain(|(name, _)| name == default.name);
+    }
+    blocked_browsers_in(&bases)
+}
+
+pub(crate) fn blocked_browsers_in(bases: &[(String, PathBuf)]) -> Vec<String> {
+    let mut blocked = Vec::new();
+    for (name, base) in bases {
+        let denied =
+            fs::read_dir(base).is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied);
+        if denied && !blocked.contains(name) {
+            blocked.push(name.clone());
+        }
+    }
+    blocked
 }
 
 pub(crate) fn chromium_profiles_in(bases: &[(String, PathBuf)]) -> Vec<(String, PathBuf)> {
@@ -128,12 +171,13 @@ pub(crate) fn chromium_profiles_in(bases: &[(String, PathBuf)]) -> Vec<(String, 
 
 fn profile_subdirs(base: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if base.join("Default/Cookies").is_file() {
-        dirs.push(base.join("Default"));
-    }
+    // A folder we may not list holds cookies we may not read either.
     let Ok(entries) = fs::read_dir(base) else {
         return dirs;
     };
+    if base.join("Default/Cookies").is_file() {
+        dirs.push(base.join("Default"));
+    }
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() && path.join("Cookies").is_file() && !dirs.contains(&path) {
@@ -143,39 +187,88 @@ fn profile_subdirs(base: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// Search every known browser profile for a SoundCloud session token.
-pub fn find_token() -> Result<Option<(String, TokenSource)>, BrowserError> {
-    for profile in firefox_profiles() {
-        if let Some(token) = firefox_token_in(&profile)? {
-            return Ok(Some((
-                token,
-                TokenSource {
-                    browser: "Firefox".into(),
-                    profile,
-                },
-            )));
-        }
-    }
-    for (name, profile) in chromium_profiles() {
-        let Some(password) = keychain_password(&format!("{name} Safe Storage")) else {
-            continue;
+/// Search the browser profiles for a SoundCloud session token, passing over
+/// the `rejected` ones: an expired session in one browser must not hide a live
+/// one in the next. The default browser goes first, then the ones that open
+/// without a Keychain prompt.
+pub fn find_token(
+    rejected: &[String],
+    default: Option<&DefaultBrowser>,
+) -> Result<Option<(String, TokenSource)>, BrowserError> {
+    let usable = |token: &String| !rejected.contains(token);
+    for name in search_order(default) {
+        let found = match name {
+            "Firefox" => find_in_firefox(&usable)?,
+            "Safari" => find_in_safari(&usable),
+            _ => find_in_chromium(name, &usable)?,
         };
-        let key = chromium_key(&password);
-        if let Some(token) = chromium_token_in(&profile, &key)? {
-            return Ok(Some((
-                token,
-                TokenSource {
-                    browser: name,
-                    profile,
-                },
-            )));
+        if let Some((token, profile)) = found {
+            let browser = name.to_string();
+            return Ok(Some((token, TokenSource { browser, profile })));
         }
     }
     Ok(None)
 }
 
-/// Copy a SQLite database next to itself before reading it: the browser may
-/// hold a lock, and a plain file copy is enough for a read-only query.
+/// The browsers to look in. When the default is a Chromium browser, the others
+/// of its kind are left out: each would ask for the Keychain, and the user is
+/// signing in to the default one.
+fn search_order(default: Option<&DefaultBrowser>) -> Vec<&'static str> {
+    let mut order: Vec<&str> = default.map(|browser| browser.name).into_iter().collect();
+    let mut rest = vec!["Firefox", "Safari"];
+    if default.is_none_or(|browser| browser.family != Family::Chromium) {
+        rest.extend(CHROMIUM_VARIANTS.iter().map(|(name, ..)| *name));
+    }
+    rest.retain(|name| !order.contains(name));
+    order.extend(rest);
+    order
+}
+
+type Found = Option<(String, PathBuf)>;
+
+fn find_in_firefox(usable: &impl Fn(&String) -> bool) -> Result<Found, BrowserError> {
+    for profile in firefox_profiles() {
+        if let Some(token) = firefox_token_in(&profile)?.filter(usable) {
+            return Ok(Some((token, profile)));
+        }
+    }
+    Ok(None)
+}
+
+fn find_in_safari(usable: &impl Fn(&String) -> bool) -> Found {
+    let profile = safari_base()?;
+    let token = safari_token_in(&profile).filter(usable)?;
+    Some((token, profile))
+}
+
+fn find_in_chromium(name: &str, usable: &impl Fn(&String) -> bool) -> Result<Found, BrowserError> {
+    let Some((.., key_name)) = CHROMIUM_VARIANTS.iter().find(|(known, ..)| *known == name) else {
+        return Ok(None);
+    };
+    for (_, profile) in chromium_profiles().iter().filter(|(of, _)| of == name) {
+        let Some(password) = keychain_password(&format!("{key_name} Safe Storage")) else {
+            return Ok(None);
+        };
+        let key = chromium_key(&password);
+        if let Some(token) = chromium_token_in(profile, &key)?.filter(usable) {
+            return Ok(Some((token, profile.clone())));
+        }
+    }
+    Ok(None)
+}
+
+/// `path` with `suffix` appended to its file name (SQLite's side files).
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Copy a SQLite database to a temporary file before reading it: the browser
+/// may hold a lock, and a plain file copy is enough for a read-only query.
+/// The write-ahead log comes along, as it holds the newest cookies. It goes
+/// first: a checkpoint in between then only repeats what the database has.
+/// Remove the copy with [`remove_copy`].
 fn copy_for_read(db: &Path) -> Result<PathBuf, BrowserError> {
     let tmp = std::env::temp_dir().join(format!(
         "soundclied-cookies-{}-{}.sqlite",
@@ -185,8 +278,23 @@ fn copy_for_read(db: &Path) -> Result<PathBuf, BrowserError> {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "profile".into())
     ));
-    fs::copy(db, &tmp).map_err(|e| BrowserError::Io(format!("copy {}: {e}", db.display())))?;
+    // Best effort: most databases have no log.
+    let _ = fs::copy(with_suffix(db, "-wal"), with_suffix(&tmp, "-wal"));
+    if let Err(err) = fs::copy(db, &tmp) {
+        remove_copy(&tmp);
+        return Err(BrowserError::Io(format!("copy {}: {err}", db.display())));
+    }
     Ok(tmp)
+}
+
+fn remove_copy(tmp: &Path) {
+    for path in [
+        tmp.to_path_buf(),
+        with_suffix(tmp, "-wal"),
+        with_suffix(tmp, "-shm"),
+    ] {
+        let _ = fs::remove_file(path);
+    }
 }
 
 fn open_readonly(path: &Path) -> Result<rusqlite::Connection, BrowserError> {
@@ -217,8 +325,60 @@ pub(crate) fn firefox_token_in(profile: &Path) -> Result<Option<String>, Browser
             .ok();
         Ok(token.filter(|t| !t.trim().is_empty()))
     })();
-    let _ = fs::remove_file(&tmp);
+    remove_copy(&tmp);
     result
+}
+
+pub(crate) fn safari_token_in(dir: &Path) -> Option<String> {
+    safari_token(&fs::read(dir.join("Cookies.binarycookies")).ok()?)
+}
+
+/// The SoundCloud token in a `Cookies.binarycookies` file, the longest-lived
+/// one if there are several. `None` for anything malformed.
+///
+/// Layout: `cook`, page count and page sizes (big endian), then the pages. A
+/// page is a 4-byte tag, its cookie count and their offsets (little endian).
+/// A cookie holds, from its own start, the offsets of its domain (16), name
+/// (20) and value (28), NUL-terminated, and its expiry as an f64 (40).
+fn safari_token(data: &[u8]) -> Option<String> {
+    let bytes = |data: &[u8], at: usize| -> Option<[u8; 4]> {
+        data.get(at..at.checked_add(4)?)?.try_into().ok()
+    };
+    let be = |data: &[u8], at| bytes(data, at).map(|b| u32::from_be_bytes(b) as usize);
+    let le = |data: &[u8], at| bytes(data, at).map(|b| u32::from_le_bytes(b) as usize);
+    let text = |cookie: &[u8], field| -> Option<String> {
+        let rest = cookie.get(le(cookie, field)?..)?;
+        let end = rest.iter().position(|b| *b == 0)?;
+        String::from_utf8(rest[..end].to_vec()).ok()
+    };
+
+    if !data.starts_with(b"cook") {
+        return None;
+    }
+    let pages = be(data, 4)?;
+    let mut start = pages.checked_mul(4)?.checked_add(8)?;
+    let mut best: Option<(f64, String)> = None;
+    for index in 0..pages {
+        let end = start.checked_add(be(data, 8 + index * 4)?)?;
+        let page = data.get(start..end)?;
+        start = end;
+        for slot in 0..le(page, 4)? {
+            let cookie = page.get(le(page, 8 + slot * 4)?..)?;
+            let host = text(cookie, 16)?;
+            let host = host.trim_start_matches('.');
+            if text(cookie, 20)? != TOKEN_COOKIE
+                || !(host == "soundcloud.com" || host.ends_with(".soundcloud.com"))
+            {
+                continue;
+            }
+            let expiry = f64::from_le_bytes(cookie.get(40..48)?.try_into().ok()?);
+            let value = text(cookie, 28)?;
+            if !value.trim().is_empty() && best.as_ref().is_none_or(|(e, _)| expiry > *e) {
+                best = Some((expiry, value));
+            }
+        }
+    }
+    best.map(|(_, value)| value)
 }
 
 pub(crate) fn chromium_token_in(
@@ -232,6 +392,7 @@ pub(crate) fn chromium_token_in(
     let tmp = copy_for_read(&db)?;
     let result = (|| -> Result<Option<String>, BrowserError> {
         let conn = open_readonly(&tmp)?;
+        let hashed = cookie_schema_version(&conn) >= HOST_HASH_SCHEMA;
         let mut stmt = conn
             .prepare(
                 "select value, encrypted_value from cookies \
@@ -250,10 +411,25 @@ pub(crate) fn chromium_token_in(
         if !plain.trim().is_empty() {
             return Ok(Some(plain));
         }
-        Ok(decrypt_chromium_v10(&encrypted, key).filter(|t| !t.trim().is_empty()))
+        Ok(decrypt_chromium_v10(&encrypted, key, hashed).filter(|t| !t.trim().is_empty()))
     })();
-    let _ = fs::remove_file(&tmp);
+    remove_copy(&tmp);
     result
+}
+
+/// From this cookie schema on (Chrome 130), the encrypted plaintext starts
+/// with the SHA-256 of the cookie's host.
+const HOST_HASH_SCHEMA: i64 = 24;
+const HOST_HASH_LEN: usize = 32;
+
+/// `meta.version` of a Chromium cookie database (stored as text), 0 if absent.
+fn cookie_schema_version(conn: &rusqlite::Connection) -> i64 {
+    conn.query_row(
+        "select cast(value as integer) from meta where key = 'version'",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap_or(0)
 }
 
 /// macOS Chromium cookie encryption: AES-128-CBC, IV = 16 spaces, key from
@@ -265,7 +441,8 @@ pub(crate) fn chromium_key(password: &str) -> [u8; 16] {
     key
 }
 
-pub(crate) fn decrypt_chromium_v10(blob: &[u8], key: &[u8]) -> Option<String> {
+/// `hashed`: the value follows a host hash (see [`HOST_HASH_SCHEMA`]).
+pub(crate) fn decrypt_chromium_v10(blob: &[u8], key: &[u8], hashed: bool) -> Option<String> {
     use cbc::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
     type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
@@ -279,7 +456,12 @@ pub(crate) fn decrypt_chromium_v10(blob: &[u8], key: &[u8]) -> Option<String> {
         .ok()?
         .decrypt_padded::<Pkcs7>(&mut buffer)
         .ok()?;
-    String::from_utf8(plain.to_vec()).ok()
+    let value = if hashed {
+        plain.get(HOST_HASH_LEN..)?
+    } else {
+        plain
+    };
+    String::from_utf8(value.to_vec()).ok()
 }
 
 #[cfg(unix)]
@@ -308,6 +490,25 @@ fn keychain_password(_service: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_browser_is_searched_first() {
+        let default = |name, family| DefaultBrowser {
+            name,
+            family,
+            command: Vec::new(),
+        };
+        // No Keychain prompts for browsers the user is not signing in to.
+        assert_eq!(
+            search_order(Some(&default("Brave", Family::Chromium))),
+            ["Brave", "Firefox", "Safari"]
+        );
+        let order = search_order(Some(&default("Safari", Family::Safari)));
+        assert_eq!(order[..3], ["Safari", "Firefox", "Helium"]);
+        let order = search_order(None);
+        assert_eq!(order[..2], ["Firefox", "Safari"]);
+        assert_eq!(order.len(), 2 + CHROMIUM_VARIANTS.len());
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir =
@@ -342,11 +543,63 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Firefox keeps recent writes in `cookies.sqlite-wal` while it runs: a
+    /// sign-in from a moment ago is only there.
+    #[test]
+    fn reads_firefox_token_still_in_the_write_ahead_log() {
+        let dir = temp_dir("ff-wal");
+        let conn = rusqlite::Connection::open(dir.join("cookies.sqlite")).unwrap();
+        conn.execute_batch(
+            "pragma journal_mode = wal; pragma wal_autocheckpoint = 0; \
+             create table moz_cookies (id integer primary key, name text, host text, \
+             value text, expiry integer); \
+             pragma wal_checkpoint(truncate); \
+             insert into moz_cookies (name, host, value, expiry) values \
+             ('oauth_token', '.soundcloud.com', 'fresh-token', 2000000000);",
+        )
+        .unwrap();
+
+        // `conn` stays open, as a running Firefox would keep it.
+        let token = firefox_token_in(&dir).unwrap();
+        assert_eq!(token.as_deref(), Some("fresh-token"));
+        drop(conn);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn missing_firefox_db_is_none() {
         let dir = temp_dir("ff-missing");
         assert!(firefox_token_in(&dir).unwrap().is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The fixture was written by macOS itself (`HTTPCookieStorage`): two
+    /// pages, with an `oauth_token` of another site that lives longer.
+    const SAFARI_COOKIES: &[u8] = include_bytes!("../tests/fixtures/safari.binarycookies");
+
+    #[test]
+    fn reads_safari_token() {
+        let dir = temp_dir("safari");
+        assert_eq!(safari_token_in(&dir), None);
+        fs::write(dir.join("Cookies.binarycookies"), SAFARI_COOKIES).unwrap();
+        assert_eq!(
+            safari_token_in(&dir).as_deref(),
+            Some("sample-safari-token")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn damaged_safari_files_never_panic() {
+        for len in 0..SAFARI_COOKIES.len() {
+            let _ = safari_token(&SAFARI_COOKIES[..len]);
+        }
+        for at in 0..SAFARI_COOKIES.len() {
+            let mut data = SAFARI_COOKIES.to_vec();
+            data[at] = 0xff;
+            let _ = safari_token(&data);
+        }
+        assert_eq!(safari_token(b"not a cookie file"), None);
     }
 
     fn encrypt_v10(plaintext: &[u8], key: &[u8]) -> Vec<u8> {
@@ -372,11 +625,14 @@ mod tests {
         let blob = encrypt_v10(b"chromium-token-value", &key);
 
         assert_eq!(
-            decrypt_chromium_v10(&blob, &key).as_deref(),
+            decrypt_chromium_v10(&blob, &key, false).as_deref(),
             Some("chromium-token-value")
         );
-        assert_eq!(decrypt_chromium_v10(&blob, &chromium_key("wrong")), None);
-        assert_eq!(decrypt_chromium_v10(b"v11nope", &key), None);
+        assert_eq!(
+            decrypt_chromium_v10(&blob, &chromium_key("wrong"), false),
+            None
+        );
+        assert_eq!(decrypt_chromium_v10(b"v11nope", &key, false), None);
     }
 
     #[test]
@@ -404,6 +660,67 @@ mod tests {
         let token = chromium_token_in(&dir, &key).unwrap();
         assert_eq!(token.as_deref(), Some("chromium-token"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Chrome 130+ (schema 24) puts SHA-256(host) before the value; those
+    /// bytes are not UTF-8, so leaving them in lost the token.
+    #[test]
+    fn reads_chromium_token_behind_a_host_hash() {
+        let dir = temp_dir("cr24");
+        let key = chromium_key("pw");
+        let mut plain = vec![0xffu8; HOST_HASH_LEN];
+        plain.extend_from_slice(b"hashed-token");
+        let blob = encrypt_v10(&plain, &key);
+
+        let conn = rusqlite::Connection::open(dir.join("Cookies")).unwrap();
+        conn.execute_batch(
+            "create table meta (key longvarchar not null unique primary key, value longvarchar); \
+             insert into meta (key, value) values ('version', '24'); \
+             create table cookies (host_key text, name text, value text, \
+             encrypted_value blob, expires_utc integer);",
+        )
+        .unwrap();
+        conn.execute(
+            "insert into cookies (host_key, name, value, encrypted_value, expires_utc) \
+             values ('.soundcloud.com', 'oauth_token', '', ?1, 2000000000)",
+            [&blob],
+        )
+        .unwrap();
+        drop(conn);
+
+        let token = chromium_token_in(&dir, &key).unwrap();
+        assert_eq!(token.as_deref(), Some("hashed-token"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_browser_folders_are_reported_as_blocked() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = temp_dir("blocked");
+        let (open, shut) = (base.join("open"), base.join("shut"));
+        fs::create_dir_all(&open).unwrap();
+        fs::create_dir_all(shut.join("Default")).unwrap();
+        fs::write(shut.join("Default/Cookies"), b"").unwrap();
+        // Listable by nobody, but paths inside still resolve: what macOS does.
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o100)).unwrap();
+        // Root ignores permission bits, so there is nothing to observe there.
+        let enforced = fs::read_dir(&shut).is_err();
+
+        let bases = [
+            ("Open".to_string(), open),
+            ("Shut".to_string(), shut.clone()),
+            ("Shut".to_string(), shut.clone()),
+            ("Missing".to_string(), base.join("missing")),
+        ];
+        let blocked = blocked_browsers_in(&bases);
+        let profiles = chromium_profiles_in(&bases);
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = fs::remove_dir_all(&base);
+        if enforced {
+            assert_eq!(blocked, vec!["Shut".to_string()]);
+            assert!(profiles.is_empty());
+        }
     }
 
     #[test]
