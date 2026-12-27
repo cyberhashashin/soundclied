@@ -8,6 +8,7 @@ pub mod auth_flow;
 pub mod browsers;
 pub mod cli;
 pub mod config;
+pub mod default_browser;
 pub mod drm;
 #[cfg(target_os = "macos")]
 pub mod fairplay;
@@ -18,5 +19,6 @@ pub mod playready;
 pub mod rng;
 pub mod session;
 pub mod shell;
+pub mod sign_in_window;
 pub mod theme;
 pub mod tui;

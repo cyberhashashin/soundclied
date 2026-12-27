@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Login
+- `scl login` uses your default browser on macOS, Linux and Windows. On Linux
+  and Windows, Chrome and its relatives open a separate window just for
+  signing in, which closes by itself and whose data is deleted.
+- Safari works, and `scl` says so when macOS blocks it from reading a browser.
+- Vivaldi, Opera and Arc are recognized.
+
+### Playback
+- mpv uses far less memory on macOS: about 32 MB while playing, down from
+  140 to 235 MB.
+
 ## 0.1.0
 
 The first public release.

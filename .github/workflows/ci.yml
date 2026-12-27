@@ -43,5 +43,9 @@ jobs:
       - name: Test
         run: cargo test
 
+      # The runners come with Chrome. Uses a made-up session, no website.
+      - name: Sign-in window with a real browser
+        run: cargo test --lib real_browser -- --ignored
+
       - name: Release build
         run: cargo build --release

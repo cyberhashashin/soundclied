@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Command;
 
+use crate::default_browser::{DefaultBrowser, Family};
+
 /// The cookie SoundCloud stores the session token in.
 pub const TOKEN_COOKIE: &str = "oauth_token";
 
@@ -38,14 +40,17 @@ impl std::fmt::Display for BrowserError {
 
 impl std::error::Error for BrowserError {}
 
-/// Chromium-family browsers, scanned after Firefox and Safari (which need no
-/// Keychain prompt): display name and data folder.
-const CHROMIUM_VARIANTS: &[(&str, &str)] = &[
-    ("Helium", "net.imput.helium"),
-    ("Chrome", "Google/Chrome"),
-    ("Brave", "BraveSoftware/Brave-Browser"),
-    ("Edge", "Microsoft Edge"),
-    ("Chromium", "Chromium"),
+/// Chromium-family browsers: display name, data folder, and whose "Safe
+/// Storage" key the Keychain holds.
+const CHROMIUM_VARIANTS: &[(&str, &str, &str)] = &[
+    ("Helium", "net.imput.helium", "Helium"),
+    ("Chrome", "Google/Chrome", "Chrome"),
+    ("Brave", "BraveSoftware/Brave-Browser", "Brave"),
+    ("Edge", "Microsoft Edge", "Microsoft Edge"),
+    ("Vivaldi", "Vivaldi", "Vivaldi"),
+    ("Opera", "com.operasoftware.Opera", "Opera"),
+    ("Arc", "Arc/User Data", "Arc"),
+    ("Chromium", "Chromium", "Chromium"),
 ];
 
 fn home() -> Option<PathBuf> {
@@ -110,7 +115,7 @@ fn chromium_bases() -> Vec<(String, PathBuf)> {
         .map(|home| {
             CHROMIUM_VARIANTS
                 .iter()
-                .flat_map(|(name, dir)| {
+                .flat_map(|(name, dir, _)| {
                     [
                         home.join("Library/Application Support").join(dir),
                         home.join(".config").join(dir),
@@ -126,13 +131,17 @@ fn chromium_bases() -> Vec<(String, PathBuf)> {
 /// Browsers that are present but whose data the system refuses to show us.
 /// macOS guards other apps' folders until the terminal has Full Disk Access;
 /// without this check a blocked browser looks the same as a signed-out one.
-pub fn blocked_browsers() -> Vec<String> {
+/// With a known default browser only that one matters: it has the sign-in page.
+pub fn blocked_browsers(default: Option<&DefaultBrowser>) -> Vec<String> {
     let mut bases: Vec<(String, PathBuf)> = firefox_bases()
         .into_iter()
         .map(|base| ("Firefox".to_string(), base))
         .collect();
     bases.extend(safari_base().map(|base| ("Safari".to_string(), base)));
     bases.extend(chromium_bases());
+    if let Some(default) = default {
+        bases.retain(|(name, _)| name == default.name);
+    }
     blocked_browsers_in(&bases)
 }
 
@@ -178,46 +187,71 @@ fn profile_subdirs(base: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// Search every known browser profile for a SoundCloud session token, passing
-/// over the `rejected` ones: an expired session in one browser must not hide a
-/// live one in the next.
-pub fn find_token(rejected: &[String]) -> Result<Option<(String, TokenSource)>, BrowserError> {
+/// Search the browser profiles for a SoundCloud session token, passing over
+/// the `rejected` ones: an expired session in one browser must not hide a live
+/// one in the next. The default browser goes first, then the ones that open
+/// without a Keychain prompt.
+pub fn find_token(
+    rejected: &[String],
+    default: Option<&DefaultBrowser>,
+) -> Result<Option<(String, TokenSource)>, BrowserError> {
     let usable = |token: &String| !rejected.contains(token);
-    for profile in firefox_profiles() {
-        if let Some(token) = firefox_token_in(&profile)?.filter(usable) {
-            return Ok(Some((
-                token,
-                TokenSource {
-                    browser: "Firefox".into(),
-                    profile,
-                },
-            )));
+    for name in search_order(default) {
+        let found = match name {
+            "Firefox" => find_in_firefox(&usable)?,
+            "Safari" => find_in_safari(&usable),
+            _ => find_in_chromium(name, &usable)?,
+        };
+        if let Some((token, profile)) = found {
+            let browser = name.to_string();
+            return Ok(Some((token, TokenSource { browser, profile })));
         }
     }
-    if let Some(profile) = safari_base()
-        && let Some(token) = safari_token_in(&profile).filter(usable)
-    {
-        return Ok(Some((
-            token,
-            TokenSource {
-                browser: "Safari".into(),
-                profile,
-            },
-        )));
+    Ok(None)
+}
+
+/// The browsers to look in. When the default is a Chromium browser, the others
+/// of its kind are left out: each would ask for the Keychain, and the user is
+/// signing in to the default one.
+fn search_order(default: Option<&DefaultBrowser>) -> Vec<&'static str> {
+    let mut order: Vec<&str> = default.map(|browser| browser.name).into_iter().collect();
+    let mut rest = vec!["Firefox", "Safari"];
+    if default.is_none_or(|browser| browser.family != Family::Chromium) {
+        rest.extend(CHROMIUM_VARIANTS.iter().map(|(name, ..)| *name));
     }
-    for (name, profile) in chromium_profiles() {
-        let Some(password) = keychain_password(&format!("{name} Safe Storage")) else {
-            continue;
+    rest.retain(|name| !order.contains(name));
+    order.extend(rest);
+    order
+}
+
+type Found = Option<(String, PathBuf)>;
+
+fn find_in_firefox(usable: &impl Fn(&String) -> bool) -> Result<Found, BrowserError> {
+    for profile in firefox_profiles() {
+        if let Some(token) = firefox_token_in(&profile)?.filter(usable) {
+            return Ok(Some((token, profile)));
+        }
+    }
+    Ok(None)
+}
+
+fn find_in_safari(usable: &impl Fn(&String) -> bool) -> Found {
+    let profile = safari_base()?;
+    let token = safari_token_in(&profile).filter(usable)?;
+    Some((token, profile))
+}
+
+fn find_in_chromium(name: &str, usable: &impl Fn(&String) -> bool) -> Result<Found, BrowserError> {
+    let Some((.., key_name)) = CHROMIUM_VARIANTS.iter().find(|(known, ..)| *known == name) else {
+        return Ok(None);
+    };
+    for (_, profile) in chromium_profiles().iter().filter(|(of, _)| of == name) {
+        let Some(password) = keychain_password(&format!("{key_name} Safe Storage")) else {
+            return Ok(None);
         };
         let key = chromium_key(&password);
-        if let Some(token) = chromium_token_in(&profile, &key)?.filter(usable) {
-            return Ok(Some((
-                token,
-                TokenSource {
-                    browser: name,
-                    profile,
-                },
-            )));
+        if let Some(token) = chromium_token_in(profile, &key)?.filter(usable) {
+            return Ok(Some((token, profile.clone())));
         }
     }
     Ok(None)
@@ -456,6 +490,25 @@ fn keychain_password(_service: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_browser_is_searched_first() {
+        let default = |name, family| DefaultBrowser {
+            name,
+            family,
+            command: Vec::new(),
+        };
+        // No Keychain prompts for browsers the user is not signing in to.
+        assert_eq!(
+            search_order(Some(&default("Brave", Family::Chromium))),
+            ["Brave", "Firefox", "Safari"]
+        );
+        let order = search_order(Some(&default("Safari", Family::Safari)));
+        assert_eq!(order[..3], ["Safari", "Firefox", "Helium"]);
+        let order = search_order(None);
+        assert_eq!(order[..2], ["Firefox", "Safari"]);
+        assert_eq!(order.len(), 2 + CHROMIUM_VARIANTS.len());
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir =
